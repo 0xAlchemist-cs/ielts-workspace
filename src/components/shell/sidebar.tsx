@@ -6,8 +6,10 @@ import {
   BookOpen,
   Brain,
   CircleAlert,
+  ExternalLink,
   GraduationCap,
   Layers,
+  ListChecks,
   PanelLeftClose,
   PanelLeftOpen,
   PenLine,
@@ -44,6 +46,28 @@ const MORE: Item[] = [
   { href: "/cet", en: "CET Practice", zh: "四六级练习", icon: BookOpen },
   { href: "/errors", en: "Mistakes", zh: "惯犯错误", icon: CircleAlert },
   { href: "/chunks", en: "Language", zh: "语言库", icon: Layers },
+];
+
+/* External study tools — reference/practice companions OUTSIDE the learning
+ * loop. Plain <a> links (not client-side routes): they open in a new tab
+ * with rel="noopener". Atlas runs locally (launch its .bat first); my-ielts
+ * is a public study-material site (vocab/grammar/179 listening words/538
+ * reading paraphrases). Neither is part of the workspace's evidence loop. */
+type ExternalItem = { href: string; en: string; zh: string; icon: LucideIcon; note?: { en: string; zh: string } };
+
+const EXTERNAL: ExternalItem[] = [
+  {
+    href: "http://127.0.0.1:8000/",
+    en: "Atlas Drills", zh: "Atlas 刷题",
+    icon: ListChecks,
+    note: { en: "local — launch the .bat first", zh: "本地——先启动刷题系统.bat" },
+  },
+  {
+    href: "https://hefengxian.github.io/my-ielts/",
+    en: "Study Notes", zh: "备考资料站",
+    icon: BookOpen,
+    note: { en: "vocab · grammar · 179/538 lists", zh: "词汇真经 · 语法 · 179/538" },
+  },
 ];
 
 function isActive(pathname: string, href: string): boolean {
@@ -175,6 +199,37 @@ export function Sidebar({
               <div className="mx-3 mb-2 h-px bg-line" />
             )}
             {more.map((item) => renderItem(item, true))}
+          </div>
+
+          {/* external tools — outside the loop, always visually secondary */}
+          <div className="mt-7">
+            {collapsed ? (
+              <div className="mx-auto mb-3 h-px w-6 bg-line" />
+            ) : (
+              <div className="mx-3 mb-2 flex items-center gap-1.5">
+                <div className="h-px flex-1 bg-line" />
+                <ExternalLink size={10} strokeWidth={1.8} className="text-ink-3" />
+              </div>
+            )}
+            {EXTERNAL.map((item) => {
+              const Icon = item.icon;
+              const title = item.note ? `${item.en} — ${item.note.en}` : item.en;
+              return (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={collapsed ? title : undefined}
+                  className={`press mb-0.5 flex items-center gap-3 rounded-[11px] text-[13px] text-ink-3 transition-colors duration-150 nav-hover hover:text-ink ${
+                    collapsed ? "justify-center px-0 py-[12px]" : "px-3 py-[10px]"
+                  }`}
+                >
+                  <Icon size={collapsed ? 19 : 16} strokeWidth={1.6} className="text-ink-3" />
+                  {!collapsed && <T en={item.en} zh={item.zh} />}
+                </a>
+              );
+            })}
           </div>
         </nav>
 
