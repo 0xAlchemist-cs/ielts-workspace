@@ -64,8 +64,8 @@ interface AtlasExam {
 function htmlToText(html: string): string {
   let s = html;
   // interactive scaffolding: paragraph dropzones/labels are quiz UI, not prose
-  s = s.replace(/<div class="paragraph-label"[^>]*>.*?<\/div>/gs, " ");
-  s = s.replace(/<div class="[^"]*dropzone[^"]*"[^>]*>.*?<\/div>/gs, " ");
+  s = s.replace(/<div class="paragraph-label"[^>]*>[\s\S]*?<\/div>/g, " ");
+  s = s.replace(/<div class="[^"]*dropzone[^"]*"[^>]*>[\s\S]*?<\/div>/g, " ");
   // block-level boundaries become paragraph breaks
   s = s.replace(/<\/(p|h1|h2|h3|h4|li|div)>/gi, "\n\n");
   s = s.replace(/<br\s*\/?>/gi, "\n");
