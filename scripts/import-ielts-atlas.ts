@@ -141,7 +141,12 @@ async function main() {
   }
   const [u] = await db.select().from(users).where(eq(users.examProfile, "ielts")).limit(1);
   if (!u) { console.error("[atlas] no ielts user"); process.exit(1); }
-  await db.insert(learningProfiles).values({ userId: u.id }).onConflictDoNothing();
+  // learning_profiles has no unique constraint on user_id — "onConflictDoNothing"
+  // had nothing to conflict with and silently appended a blank second profile.
+  // Create the row only when the learner has none.
+  const [existingProfile] = await db.select({ id: learningProfiles.id })
+    .from(learningProfiles).where(eq(learningProfiles.userId, u.id)).limit(1);
+  if (!existingProfile) await db.insert(learningProfiles).values({ userId: u.id });
 
   let created = 0, duplicate = 0, rejected = 0;
   const dupTitles: string[] = [];
