@@ -87,6 +87,9 @@ export async function buildReadiness(userId: number, exam: ExamProfile): Promise
         ? bandWhy(wMean, targetBand ?? 6.5, writeBands.length, wState)
         : bandWhy(wMean, targetBand ?? 6.5, writeBands.length, wState),
       evidenceCount: writeBands.length,
+      bandedSamples: writeBands.length,
+      meanBand: writeBands.length ? wMean : null,
+      source: "ai_band_live",
       devExplanation: { evidence: [`writing_attempts with band: ${writeBands.length}`, `mean=${wMean.toFixed(2)}`, `target=${targetBand ?? 6.5}`], state: wState },
     });
 
@@ -116,6 +119,9 @@ export async function buildReadiness(userId: number, exam: ExamProfile): Promise
         skill, label: SKILL_LABEL[skill], state: rState,
         why: bandWhy(rMean, targetBand ?? 6.5, bands.length, rState),
         evidenceCount: bands.length,
+        bandedSamples: bands.length,
+        meanBand: bands.length ? rMean : null,
+        source: "deterministic_grade",
         devExplanation: { evidence: [`ielts_attempts(${skill}) with band: ${bands.length}`, `mean=${rMean.toFixed(2)}`], state: rState },
       });
     }
@@ -150,6 +156,9 @@ export async function buildReadiness(userId: number, exam: ExamProfile): Promise
         ? { en: "Complete a few speaking sessions to build a clearer picture.", zh: "完成几次口语练习就能形成更清晰的画像。" }
         : bandWhy(sMean, targetBand ?? 6.5, totalSpeak, sState === "building" ? "building" : sState),
       evidenceCount: totalSpeak,
+      bandedSamples: speakBands.length,
+      meanBand: speakBands.length ? sMean : null,
+      source: "ai_band_live",
       devExplanation: { evidence: [`speaking_attempts with band: ${speakBands.length}`, `external sessions: ${extCount}`], state: sState },
     });
   } else {
@@ -213,6 +222,9 @@ export async function buildReadiness(userId: number, exam: ExamProfile): Promise
       snapshot.skills.push({
         skill, label: SKILL_LABEL[skill], state, why,
         evidenceCount: count,
+        bandedSamples: 0,
+        meanBand: null,
+        source: null,
         devExplanation: { evidence: [`sessions: ${count}`, `cet objective: ${cetAgg.correct}/${cetAgg.total} over ${cetAgg.attempts}`], state },
       });
     }

@@ -3,11 +3,19 @@
 import Link from "next/link";
 import { ArrowRight, BookOpen, Check, Headphones, PenLine, RotateCcw, Sparkles, TrendingUp } from "lucide-react";
 import { T, useBilingual } from "@/components/i18n";
+import {
+  ActivityHeatmapChart,
+  BandTrendGrid,
+  GoalPlanSection,
+  MemoryLadderChart,
+} from "@/components/progress-charts";
+import type { GoalPlan, ProgressCharts } from "@/lib/goal-plan-types";
 import type { LearningStory, StoryEvent } from "@/server/services/learning-story";
 
-/* ── Progress — a story, not a BI report. Four quiet sections; every claim
- *    is a real event or a threshold-enforced memory fact. Links to /profile
- *    for long-term patterns; /review for what happens next. */
+/* ── Progress — the target plan, the charts, then the story. Every claim is
+ *    a real event, a graded sample or a threshold-enforced memory fact; a
+ *    skill nobody has measured says so instead of showing a number. Links to
+ *    /profile for long-term patterns; /review for what happens next. */
 
 const MODULE_ICON: Record<StoryEvent["module"], typeof BookOpen> = {
   reading: BookOpen, listening: Headphones, review: RotateCcw,
@@ -23,23 +31,29 @@ const CATEGORY_QUIET: Record<string, { en: string; zh: string }> = {
   new_item: { en: "new", zh: "新学" },
 };
 
-export function ProgressView({ story }: { story: LearningStory }) {
+export function ProgressView({ story, plan, charts }: { story: LearningStory; plan: GoalPlan; charts: ProgressCharts }) {
   const bilingual = useBilingual();
   const fmt = (at: number) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-9">
+    <div className="mx-auto w-full max-w-3xl space-y-9">
       <header>
         <h1 className="text-display">
           <T en="Progress" zh="进步" />
         </h1>
         <p className="mt-1.5 text-[13px] text-ink-2">
           <T
-            en="What happened lately, what is strengthening, and what comes next."
-            zh="最近发生了什么、什么正在变牢、接下来是什么。"
+            en="How far you are from your target, what is strengthening, and what comes next."
+            zh="离目标还有多远、什么正在变牢、接下来是什么。"
           />
         </p>
       </header>
+
+      {/* ── 0 · 目标规划 + 图表 ──────────────────────────────────────────── */}
+      {plan.supportsTarget && <GoalPlanSection plan={plan} />}
+      {charts.trend && <BandTrendGrid trend={charts.trend} />}
+      <ActivityHeatmapChart activity={charts.activity} />
+      <MemoryLadderChart memory={charts.memory} total={charts.memoryTotal} />
 
       {/* ── 1 · 最近学习 ──────────────────────────────────────────────── */}
       <section>
