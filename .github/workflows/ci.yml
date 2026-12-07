@@ -1,6 +1,6 @@
 # Full verification gate — the same one developers run locally (verify:all).
 # CI starts from a FRESH database: schema push → seed corpus → test-dict
-# subset → lint + tsc + every product/security/data suite.
+# subset → lint + tsc + every product/security/data suite → production build.
 
 name: CI
 
@@ -39,3 +39,8 @@ jobs:
         # isolated WAL-consistent snapshot with test isolation enforced —
         # never on the default database path
         run: node scripts/with-test-db.mjs npm run verify:all
+
+      - name: Production build
+        # the suites prove behaviour; the build proves the app still ships.
+        # It reads the seeded database and writes nothing back.
+        run: npm run build

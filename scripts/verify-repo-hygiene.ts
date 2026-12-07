@@ -12,7 +12,9 @@
  *     index; local files untouched — the scanner keeps working);
  *  H2 the artifacts/ audit archive remains tracked (no history loss);
  *  H3 .gitignore keeps the recurrence guard;
- *  H4 no .env / credentials file is tracked.
+ *  H4 no .env / credentials file is tracked;
+ *  H5 CI runs the production build after the full gate — the suites prove
+ *     behaviour, `next build` proves the app still ships.
  *
  * Run: npx tsx scripts/verify-repo-hygiene.ts   */
 
@@ -55,6 +57,17 @@ const envish = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" }
     (/^\.env/.test(f) || f.endsWith(".env") || /credentials|secret/i.test(f)) &&
     !f.endsWith(".example")); // .env.local.example is the documented template — kept on purpose
 check("H4: no .env / credentials-named file is tracked", envish.length === 0, envish.join(","));
+
+/* ── H5 · CI builds what it verifies ──────────────────────────────────────
+ * The suites prove behaviour; `next build` proves the app still ships
+ * (type-checked, bundled, every route compiled). Without it a broken build
+ * reaches master on a green CI. The build goes after the gate so a red
+ * suite still fails fast. */
+const ciLines = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci.yml"), "utf8").split(/\r?\n/);
+const gateLine = ciLines.findIndex((l) => l.includes("npm run verify:all"));
+const buildLine = ciLines.findIndex((l) => l.trim() === "run: npm run build");
+check("H5: CI runs the production build after the full gate", gateLine >= 0 && buildLine > gateLine,
+  `gate at line ${gateLine + 1}, build at line ${buildLine + 1}`);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) {

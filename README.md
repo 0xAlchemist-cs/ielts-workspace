@@ -115,7 +115,7 @@ Listening **249 sections / 2267 questions** (Cambridge 5–20, transcript-verifi
 | `npm run dev` | dev server on 127.0.0.1:3000 |
 | `scripts\start-windows.bat` | double-click launcher (Windows): serves the last build with this folder's `data\` on 127.0.0.1:3000 |
 | `npm run verify:all` | full gate: 40+ suites (lint, tsc, every product/security/data regression) |
-| `node scripts/with-test-db.mjs npm run verify:all` | the same gate on an **isolated snapshot** of the database — the sanctioned way; the pre-push hook and CI use exactly this |
+| `node scripts/with-test-db.mjs npm run verify:all` | the same gate on an **isolated snapshot** of the database — the sanctioned way; the pre-push hook and CI use exactly this, and CI then runs `npm run build` |
 | `npm run db:migrate` | apply versioned migrations (refuses `data/app.db` without `--yes-production`; snapshots first — see [docs/migrations.md](./docs/migrations.md)) |
 | `npm run db:push` | schema push for **throwaway** databases only — guarded, refuses an existing `data/app.db` |
 
@@ -254,7 +254,7 @@ npm run build && npm run start   # 绑定 127.0.0.1:3000
 | `npm run dev` | 开发服务器 127.0.0.1:3000 |
 | `scripts\start-windows.bat` | 双击启动器（Windows）：用本目录的 `data\` 在 127.0.0.1:3000 服务上一次构建 |
 | `npm run verify:all` | 完整门禁：40+ 个套件（lint、tsc、全部产品/安全/数据回归） |
-| `node scripts/with-test-db.mjs npm run verify:all` | 在**隔离快照**上跑同一门禁——标准方式；pre-push 钩子与 CI 用的正是它 |
+| `node scripts/with-test-db.mjs npm run verify:all` | 在**隔离快照**上跑同一门禁——标准方式；pre-push 钩子与 CI 用的正是它，CI 最后还会跑一次 `npm run build` |
 | `npm run db:migrate` | 应用版本化迁移（对 `data/app.db` 无 `--yes-production` 直接拒绝；先写快照——见 [docs/migrations.md](./docs/migrations.md)） |
 | `npm run db:push` | 仅用于**一次性**数据库——受守卫保护，已存在的 `data/app.db` 会被拒绝 |
 
