@@ -1,0 +1,2 @@
+# Windows launchers must keep CRLF — cmd.exe mis-parses LF-only batch files.
+*.bat text eol=crlf

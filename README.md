@@ -58,6 +58,8 @@ Every score also carries a source and a trust level (see `src/lib/evidence.ts`):
 
 Metrics follow the same honesty: **transfer** is only "verified" when a chunk was actually produced in a new context; **retention** only after a successful check across a real interval; a **mock-only day renders no fake IELTS band** — null ("insufficient evidence"), never a fabricated number.
 
+The **target plan** (IELTS) on the Progress page follows the same rule, with the band you set in Settings as the anchor. Each skill gets its measured band and its gap to the target (no graded sample → no invented number), skills are ranked — measured but below target first — and your own daily minutes are split across them. It sets priority and practice volume; it does not predict when you will reach the target. The visuals beside it — target gap, graded bands over time, activity heatmap, memory ladder — are drawn only from graded evidence or your own event rows.
+
 ### Requirements and quick start
 
 Node.js 22 (as used in CI) · npm · no external database (SQLite, embedded).
@@ -111,6 +113,7 @@ Listening **249 sections / 2267 questions** (Cambridge 5–20, transcript-verifi
 | Command | What it does |
 |---|---|
 | `npm run dev` | dev server on 127.0.0.1:3000 |
+| `scripts\start-windows.bat` | double-click launcher (Windows): serves the last build with this folder's `data\` on 127.0.0.1:3000 |
 | `npm run verify:all` | full gate: 40+ suites (lint, tsc, every product/security/data regression) |
 | `node scripts/with-test-db.mjs npm run verify:all` | the same gate on an **isolated snapshot** of the database — the sanctioned way; the pre-push hook and CI use exactly this |
 | `npm run db:migrate` | apply versioned migrations (refuses `data/app.db` without `--yes-production`; snapshots first — see [docs/migrations.md](./docs/migrations.md)) |
@@ -193,6 +196,8 @@ Single-user, loopback-only (`127.0.0.1`) · SSRF-guarded AI calls · input gates
 
 指标同样诚实：**迁移**只有在真实跨情境产出后才算"已验证"；**留存**只在跨真实间隔的检查成功后计入；**只有 Mock 数据的一天不会显示假雅思分数**——返回 null（证据不足），绝不编造数字。
 
+进步页的**目标规划**（雅思）遵循同一条规则，以你在设置里定的目标分为锚点。每一科给出已测分数和距目标的差距（没有评分样本就不编数字），按优先级排序——有成绩但低于目标的排在最前——并把你每天的学习分钟数分配到各科。规划给出的是优先级和练习量，不预测你什么时候达到目标。旁边的图表（目标差距、评分趋势、活跃度热力图、记忆库阶梯）只由评分证据和你自己的学习事件绘制。
+
 ### 环境要求与快速开始
 
 Node.js 22（与 CI 一致）· npm · 无外部数据库（内嵌 SQLite）。
@@ -239,13 +244,14 @@ npm run build && npm run start   # 绑定 127.0.0.1:3000
 
 ### 语料（v1-corpus-complete）
 
-听力 **249 节 / 2267 题**（剑桥 5–20，逐字稿校验）· 阅读 **234 套 / 3147 题** · 写作 **T1 315 + T2 259** · 37 篇双语范文 · 657 篇分级内容 · 8413 词条 · 37 组对比语法。所有导入器幂等（`npm run db:*`）。第三方材料仅供个人使用。
+听力 **249 节 / 2267 题**（剑桥 5–20，逐字稿校验）· 阅读 **234 套 / 3147 题** · 写作 **T1 315 + T2 259** · 37 篇双语范文 · 657 篇分级内容 · 8413 词条 · 23 组对比语法。所有导入器幂等（`npm run db:*`）。第三方材料仅供个人使用。
 
 ### 日常命令
 
 | 命令 | 作用 |
 |---|---|
 | `npm run dev` | 开发服务器 127.0.0.1:3000 |
+| `scripts\start-windows.bat` | 双击启动器（Windows）：用本目录的 `data\` 在 127.0.0.1:3000 服务上一次构建 |
 | `npm run verify:all` | 完整门禁：40+ 个套件（lint、tsc、全部产品/安全/数据回归） |
 | `node scripts/with-test-db.mjs npm run verify:all` | 在**隔离快照**上跑同一门禁——标准方式；pre-push 钩子与 CI 用的正是它 |
 | `npm run db:migrate` | 应用版本化迁移（对 `data/app.db` 无 `--yes-production` 直接拒绝；先写快照——见 [docs/migrations.md](./docs/migrations.md)） |
