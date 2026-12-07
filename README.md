@@ -134,6 +134,7 @@ Next.js 16 (App Router, server actions) · TypeScript · Tailwind v4 · Drizzle 
 **Every `git push` runs the full gate** (~4–5 min) via the versioned `.githooks/pre-push` hook (`git config core.hooksPath .githooks`) — now always on the isolated gate database. A red gate aborts the push.
 
 - Push rejected? Fix the failing suite — don't reach for `--no-verify`.
+- `git push` exits with 141 right after `[pre-push] all green.`? That is not the gate: GitHub closed the idle SSH connection while the gate ran. Keep it alive, once per machine: `git config core.sshCommand "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=20"`.
 - One push, one gate run: push master and tags together.
 - The running app is NOT the repo: `npm run start` serves the last `npm run build` — rebuild after changing code.
 - DB importers (`npm run db:*`) write `data/app.db` directly and are outside the gate — every importer carries its own idempotency/count assertions; keep them true.
@@ -272,6 +273,7 @@ Next.js 16（App Router、Server Actions）· TypeScript · Tailwind v4 · Drizz
 **每次 `git push` 都会跑完整门禁**（约 4–5 分钟），经由版本化的 `.githooks/pre-push` 钩子（`git config core.hooksPath .githooks`）——现在始终在隔离门禁库上运行。门禁红了推送即中止。
 
 - 推送被拒？修好失败的套件——不要动 `--no-verify` 的念头。
+- `git push` 在 `[pre-push] all green.` 之后以 141 退出？这不是门禁的问题：门禁运行期间 SSH 连接一直空闲，被 GitHub 断开。每台机器设置一次保活即可：`git config core.sshCommand "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=20"`。
 - 一次推送一次门禁：master 和标签一起推。
 - 运行中的应用 ≠ 仓库：`npm run start` 服务的是上一次 `npm run build`——改完代码要重新构建。
 - 数据库导入器（`npm run db:*`）直接写 `data/app.db` 且在门禁之外——每个导入器自带幂等/计数断言，请保持它们为真。
