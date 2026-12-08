@@ -28,6 +28,7 @@ const PRIORITY_GROUP: Record<ReadinessState, number> = {
   needs_work: 0,
   none: 1,
   building: 1,
+  measured: 2,
   on_track: 2,
   strong: 3,
 };

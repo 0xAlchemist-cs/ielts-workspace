@@ -1,10 +1,8 @@
-import { and, eq, sql } from "drizzle-orm";
-import { db } from "@/db";
-import { contentHistory } from "@/db/schema";
 import type { ErrorCategory, ErrorStatus } from "@/lib/types";
 import { plural } from "@/lib/plural";
-import { isMockFeedback } from "@/lib/evidence";
-import { asLearner, type LearnerRef } from "@/server/services/learner";
+import { attemptBandEvidence, evidenceMean, practiceEvidence, retrievalAccuracy } from "@/lib/evidence";
+import { rankByNeed } from "@/lib/focus-policy";
+import { asLearner, type AttemptRow, type LearnerRef } from "@/server/services/learner";
 
 /* ── Error Pattern Detection ────────────────────────────────────────────────
  * Groups isolated errors into recurring patterns. "interested on" ×3 isn't
@@ -106,13 +104,8 @@ export async function detectErrorPatterns(ref: LearnerRef): Promise<ErrorPattern
 export interface DimensionScore {
   key: string;
   label: string;
-  /** null = insufficient evidence — practiced at most, never verified.
-   *  The UI must render a "Developing" state, never a fabricated number.
-   *  Absence of diagnosed failure is NOT mastery; only positive test
-   *  evidence (diagnosed misses, graded attempts, reviews) yields a score. */
   score: number | null;
-  evidence: string; // human-readable trace
-  subDimensions?: { key: string; label: string; score: number | null; evidence: string }[];
+  evidence: string;
 }
 
 export interface FullLearningProfile {
@@ -121,232 +114,84 @@ export interface FullLearningProfile {
   listening: DimensionScore[];
   speaking: DimensionScore[];
   writing: DimensionScore[];
-  weakestLink: {
-    skill: string;
-    subSkill: string;
-    score: number | null;
-    evidence: string;
-  };
+  standings: ReturnType<typeof rankByNeed<DimensionScore>>;
+  weakestLink: { skill: string; subSkill: string; score: number; evidence: string } | null;
   errorPatterns: ErrorPattern[];
   totalEvents: number;
   lastUpdated: number;
 }
 
-/** Offline fallback output (FallbackProvider after a live AI error) stamps
- *  isMock:true at the TOP LEVEL of the feedback column; ieltsScores still
- *  carries heuristic pseudo-bands. Mock attempts stay in history as practice
- *  records but must never become ability evidence. Single gate from the
- *  evidence policy (src/lib/evidence.ts) — shared with readiness and the
- *  dashboard (step-06). Rows without the flag (incl. legacy rows) are
- *  trusted as real. */
-export function isMockAttempt(row: { feedback: unknown }): boolean {
-  return isMockFeedback(row.feedback);
+function gradedDimension(rows: AttemptRow[], key: string, label: string, field = key): DimensionScore {
+  const bands = rows.flatMap((r) => attemptBandEvidence(r, field) ?? []).slice(0, 5);
+  const mean = evidenceMean(bands);
+  return {
+    key, label, score: mean === null ? null : Math.round(mean / 9 * 100),
+    evidence: mean === null ? "No usable grade for this dimension" : `Practice band ${mean.toFixed(1)} · ${plural(bands.length, "graded sample")}`,
+  };
 }
 
 export async function computeFullProfile(ref: LearnerRef): Promise<FullLearningProfile> {
-  const month = Date.now() - 30 * 86_400_000;
-
-  // ── Fetch all real data (one Learner pass: each table is read once no
-  //    matter how many engines on the page ask for it) ────────────────────
   const L = asLearner(ref);
-  const [reviewRows, chunkRows, vocabRows, speakRows, writeRows, listenMissRows, eventRows, listenSessionRows, retainedIds] =
-    await Promise.all([
-      L.reviews(month + 1), // createdAt > month — the whole last 30 days
-      L.chunks(),
-      L.vocab(),
-      L.latestAttempts("speaking"),
-      L.latestAttempts("writing"),
-      L.listeningMisses(),
-      L.events(),
-      // engagement basis for listening: distinct listening contents actually opened
-      db.select({ c: sql<number>`count(distinct ${contentHistory.contentId})` })
-        .from(contentHistory).where(and(eq(contentHistory.userId, L.userId), eq(contentHistory.skill, "listening"))),
-      // verified-retention evidence (step-07): successful retention checks
-      // across real intervals, whole history — the 30-day window would hide
-      // the very long-interval proof the metric is about
-      L.retainedChunkIds(),
-    ]);
-  const listeningSessions = Number(listenSessionRows[0]?.c ?? 0);
-
-  // Mock (offline fallback) attempts are practice history, not ability
-  // evidence — only real graded rows feed the dimensions below.
-  const realSpeakRows = speakRows.filter((r) => !isMockAttempt(r));
-  const realWriteRows = writeRows.filter((r) => !isMockAttempt(r));
-
-  const totalReviews = reviewRows.length;
-  const correctReviews = reviewRows.filter((r) => r.correct === 1).length;
-  const retrievalAccuracy = totalReviews ? Math.round((correctReviews / totalReviews) * 100) : 0;
-  const activeVocab = vocabRows.filter((v) => v.status === "active").length;
-  const activeChunks = chunkRows.filter((c) => c.activatedAt !== null).length;
-
-  // Transfer & retention are VERIFIED metrics (step-07), not strength
-  // proxies: transfer is proven only by a real cross-context production
-  // event (chunkEvents speaking_use/ielts_use — logged when a chunk is
-  // actually produced in speech/writing); retention only by a successful
-  // retention check across a real interval (the scheduler only serves
-  // retention_check to retention-state items at 7/30/90-day intervals).
-  // No verified evidence → null ("developing"), never 0-as-failure and
-  // never a proxy share dressed as fact. Old formulae (strength ≥50/≥60
-  // shares) are retired from the ability view.
-  const transferredChunkIds = new Set(
-    eventRows.filter((e) => e.type === "speaking_use" || e.type === "ielts_use").map((e) => e.chunkId),
-  );
-  const retainedChunkIds = retainedIds;
-  const verifiedTransferRate = chunkRows.length
-    ? Math.round((transferredChunkIds.size / chunkRows.length) * 100)
-    : 0;
-  const verifiedRetention = chunkRows.length
-    ? Math.round((retainedChunkIds.size / chunkRows.length) * 100)
-    : 0;
-
-  const patterns = await detectErrorPatterns(L);
-
-  // ── Compute dimensions ───────────────────────────────────────────────────
+  const [reviews, chunks, speaks, writes, misses, events, practice, retained, errorPatterns] = await Promise.all([
+    L.reviews(Date.now() - 30 * 86_400_000 + 1), L.chunks(), L.latestAttempts("speaking"),
+    L.latestAttempts("writing"), L.listeningMisses(), L.events(), L.latestPractice(),
+    L.retainedChunkIds(), detectErrorPatterns(L),
+  ]);
+  const transfers = new Set(events.filter((e) => e.type === "speaking_use" || e.type === "ielts_use").map((e) => e.chunkId));
+  const transferred = chunks.filter((c) => transfers.has(c.id)).length;
+  const retainedCount = chunks.filter((c) => retained.has(c.id)).length;
   const overall: DimensionScore[] = [
     {
-      key: "retrieval_accuracy", label: "Retrieval Accuracy", score: retrievalAccuracy,
-      evidence: `${correctReviews}/${totalReviews} successful retrievals in last 30 days`,
+      key: "retrieval_accuracy", label: "Retrieval Accuracy", score: retrievalAccuracy(reviews),
+      evidence: reviews.length ? `${plural(reviews.length, "graded review")} in the last 30 days` : "No graded reviews in the last 30 days",
     },
     {
-      key: "active_vocab", label: "Active Vocabulary", score: Math.min(100, activeVocab * 5),
-      evidence: `${plural(activeVocab, "word")} promoted to active status through production`,
+      key: "transfer_rate", label: "Verified Transfer Coverage",
+      score: transferred ? Math.round(transferred * 100 / chunks.length) : null,
+      evidence: `${transferred}/${plural(chunks.length, "chunk")} verified by real cross-context production (speaking/writing use events)`,
     },
     {
-      key: "active_chunks", label: "Active Chunks", score: Math.min(100, activeChunks * 10),
-      evidence: `${plural(activeChunks, "expression")} activated (produced in speech/writing)`,
-    },
-    {
-      key: "transfer_rate", label: "Transfer Rate",
-      score: transferredChunkIds.size > 0 ? verifiedTransferRate : null,
-      evidence: transferredChunkIds.size > 0
-        ? `${transferredChunkIds.size}/${plural(chunkRows.length, "chunk")} verified by real cross-context production (speaking/writing use events)`
-        : `No verified cross-context use yet — ${plural(chunkRows.length, "chunk")} in circulation, none produced in speech or writing so far`,
-    },
-    {
-      key: "retention", label: "Retention",
-      score: retainedChunkIds.size > 0 ? verifiedRetention : null,
-      evidence: retainedChunkIds.size > 0
-        ? `${retainedChunkIds.size}/${plural(chunkRows.length, "chunk")} verified by successful retention checks across real intervals`
-        : "No successful retention check yet — first-pass mastery is not long-term retention",
+      key: "retention", label: "Verified Retention Coverage",
+      score: retainedCount ? Math.round(retainedCount * 100 / chunks.length) : null,
+      evidence: `${retainedCount}/${plural(chunks.length, "chunk")} verified by successful retention checks across real intervals`,
     },
   ];
 
-  // Reading: derived from reading-related review performance + word knowledge.
-  // No reviews yet → null (not 0): "never tested" must not read as "zero ability".
-  const readingReviews = reviewRows.filter((r) => r.mode === "cued_recall" || r.mode === "recognition");
-  const readingAccuracy = readingReviews.length
-    ? Math.round((readingReviews.filter((r) => r.correct === 1).length / readingReviews.length) * 100)
-    : 0;
-  const reading: DimensionScore[] = [
-    { key: "comprehension", label: "Comprehension", score: readingReviews.length ? readingAccuracy : null, evidence: readingReviews.length ? `${readingReviews.length} reading-linked review${readingReviews.length === 1 ? "" : "s"}, ${readingAccuracy}% accuracy` : "No reading-linked reviews yet" },
-    { key: "vocabulary", label: "Vocabulary", score: Math.min(100, vocabRows.length * 2), evidence: `${vocabRows.length} word${vocabRows.length === 1 ? "" : "s"} in personal vocabulary` },
-    { key: "inference", label: "Inference", score: totalReviews ? Math.round(retrievalAccuracy * 0.9) : null, evidence: totalReviews ? `Inferred from retrieval accuracy (${retrievalAccuracy}%) — inference requires vocabulary automation` : "No retrieval evidence yet" },
-    { key: "paraphrasing", label: "Paraphrasing", score: realWriteRows.length ? Math.round((((realWriteRows[0].ieltsScores as Record<string, number> | null)?.lexical ?? 4.5) / 9) * 100) : null, evidence: realWriteRows.length ? `Derived from writing Lexical Resource score` : "No writing attempts yet" },
-  ];
-
-  // Listening: honest evidence model.
-  // A dimension gets a NUMBER only from diagnosed misses (real test evidence).
-  // Practiced-but-undiagnosed → null "Developing"; never practiced → null too.
-  // The old formula scored 100 − misses×penalty for EVERYONE, so a single
-  // session with zero marked misses rendered all 7 dimensions as 100 —
-  // "not observed failing" was being read as "verified mastery".
-  const listenByCat: Record<string, number> = {};
-  for (const m of listenMissRows) listenByCat[m.category] = (listenByCat[m.category] ?? 0) + 1;
-  const sessionWord = listeningSessions === 1 ? "session" : "sessions";
-  const listenDim = (
-    key: string, label: string, missCount: number, penalty: number, missLabel: string,
-  ): DimensionScore => {
-    if (listeningSessions === 0) {
-      return { key, label, score: null, evidence: "No listening sessions recorded yet — start one in the Listening Lab" };
-    }
-    if (missCount === 0) {
-      return { key, label, score: null, evidence: `Practiced in ${listeningSessions} listening ${sessionWord}, nothing diagnosed wrong here yet — a score needs test evidence` };
-    }
-    return { key, label, score: Math.max(0, 100 - missCount * penalty), evidence: `${missCount} ${missLabel} diagnosed across ${listeningSessions} listening ${sessionWord}` };
+  const objective = practice.flatMap((row) => practiceEvidence(row) ?? []);
+  const comprehension = (skill: "reading" | "listening"): DimensionScore => {
+    const samples = objective.flatMap((r) => r.skill === skill ? r.accuracy ?? [] : []);
+    const mean = evidenceMean(samples);
+    return { key: "comprehension", label: "Comprehension", score: mean === null ? null : Math.round(mean),
+      evidence: mean === null ? "No graded comprehension practice" : `${plural(samples.length, "graded practice set")}` };
   };
-  const listening: DimensionScore[] = [
-    listenDim("global", "Global Comprehension", listenByCat.meaning_integration ?? 0, 10, "meaning-integration misses"),
-    listenDim("word_rec", "Word Recognition", (listenByCat.unknown ?? 0) + (listenByCat.known_not_recognized ?? 0), 8, "word-level misses"),
-    listenDim("connected", "Connected Speech", listenByCat.connected_speech ?? 0, 12, "connected-speech misses"),
-    listenDim("weak_forms", "Weak Forms", listenByCat.weak_form ?? 0, 12, "weak-form misses"),
-    listenDim("linking", "Linking", listenByCat.connected_speech ?? 0, 12, "linking/connected-speech misses"),
-    listenDim("reduction", "Reduction", listenByCat.reduction ?? 0, 12, "reduction misses (gonna/wanna)"),
-    listenDim("speed", "Speed Tolerance", listenByCat.speed ?? 0, 10, "speed-related misses"),
-  ];
-
-  // Speaking: from real (non-mock) speaking attempt scores — no verified
-  // attempts → null, not 0. Offline fallback attempts exist as practice but
-  // are explicitly not ability evidence.
-  const recentSpeak = realSpeakRows.slice(0, 5).map((s) => (s.ieltsScores as Record<string, number> | null) ?? {});
-  const avg = (key: string) => {
-    const vals = recentSpeak.map((s) => s[key]).filter((v): v is number => v != null);
-    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+  const connected = misses.filter((m) => m.category === "connected_speech").length;
+  const skills = {
+    reading: [comprehension("reading")],
+    listening: [comprehension("listening"), {
+      key: "connected", label: "Connected Speech", score: null,
+      evidence: connected ? `${plural(connected, "diagnosed miss")} · no accuracy measurement` : "No accuracy measurement",
+    }],
+    speaking: [
+      gradedDimension(speaks, "fluency", "Fluency"),
+      gradedDimension(speaks, "grammar", "Grammar"),
+      gradedDimension(speaks, "vocabulary", "Vocabulary", "lexical"),
+    ],
+    writing: [
+      gradedDimension(writes, "task_response", "Task Response", "taskResponse"),
+      gradedDimension(writes, "coherence", "Coherence"),
+      gradedDimension(writes, "lexical", "Lexical Resource"),
+      gradedDimension(writes, "grammar", "Grammar"),
+    ],
   };
-  const bandTo100 = (band: number) => Math.round((band / 9) * 100);
-  const hasSpeakEvidence = recentSpeak.some((s) => Object.keys(s).length > 0);
-  const noSpeakWhy = speakRows.length > realSpeakRows.length
-    ? "Only offline mock attempts so far — they don't count as verified evidence"
-    : "No speaking attempts recorded yet";
-  const speaking: DimensionScore[] = [
-    { key: "fluency", label: "Fluency", score: hasSpeakEvidence ? bandTo100(avg("fluency")) : null, evidence: hasSpeakEvidence ? `Average fluency ${avg("fluency").toFixed(1)} from ${plural(recentSpeak.length, "speaking attempt")}` : noSpeakWhy },
-    { key: "grammar", label: "Grammar", score: hasSpeakEvidence ? bandTo100(avg("grammar")) : null, evidence: hasSpeakEvidence ? `Average grammar ${avg("grammar").toFixed(1)}` : noSpeakWhy },
-    { key: "vocabulary", label: "Vocabulary", score: hasSpeakEvidence ? bandTo100(avg("lexical")) : null, evidence: hasSpeakEvidence ? `Average lexical ${avg("lexical").toFixed(1)}` : noSpeakWhy },
-    { key: "naturalness", label: "Naturalness", score: hasSpeakEvidence ? Math.round(bandTo100(avg("grammar")) * 0.9) : null, evidence: hasSpeakEvidence ? `Inferred from grammar accuracy and Chinese-style English error count` : noSpeakWhy },
-    { key: "production", label: "Active Production", score: Math.min(100, activeChunks * 10), evidence: `${plural(activeChunks, "chunk")} successfully produced in speaking` },
-  ];
-
-  // Writing: from real (non-mock) writing attempt scores — no verified
-  // essays → null, not 0. Same mock-exclusion rule as speaking.
-  const recentWrite = realWriteRows.slice(0, 5).map((w) => (w.ieltsScores as Record<string, number> | null) ?? {});
-  const wAvg = (key: string) => {
-    const vals = recentWrite.map((s) => s[key]).filter((v): v is number => v != null);
-    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
-  };
-  const hasWriteEvidence = recentWrite.some((s) => Object.keys(s).length > 0);
-  const noWriteWhy = writeRows.length > realWriteRows.length
-    ? "Only offline mock attempts so far — they don't count as verified evidence"
-    : "No writing attempts yet";
-  const writing: DimensionScore[] = [
-    { key: "task_response", label: "Task Response", score: hasWriteEvidence ? bandTo100(wAvg("taskResponse")) : null, evidence: hasWriteEvidence ? `Average TR ${wAvg("taskResponse").toFixed(1)} from ${plural(recentWrite.length, "essay")}` : noWriteWhy },
-    { key: "coherence", label: "Coherence", score: hasWriteEvidence ? bandTo100(wAvg("coherence")) : null, evidence: hasWriteEvidence ? `Average CC ${wAvg("coherence").toFixed(1)}` : noWriteWhy },
-    { key: "lexical", label: "Lexical Resource", score: hasWriteEvidence ? bandTo100(wAvg("lexical")) : null, evidence: hasWriteEvidence ? `Average LR ${wAvg("lexical").toFixed(1)}` : noWriteWhy },
-    { key: "grammar", label: "Grammar", score: hasWriteEvidence ? bandTo100(wAvg("grammar")) : null, evidence: hasWriteEvidence ? `Average GRA ${wAvg("grammar").toFixed(1)}` : noWriteWhy },
-    { key: "sentence_variety", label: "Sentence Variety", score: hasWriteEvidence ? bandTo100(wAvg("lexical")) : null, evidence: hasWriteEvidence ? `Correlated with Lexical Resource score` : noWriteWhy },
-    { key: "paraphrasing", label: "Paraphrasing", score: hasWriteEvidence ? bandTo100(wAvg("taskResponse")) : null, evidence: hasWriteEvidence ? `Correlated with Task Response (ability to reformulate)` : noWriteWhy },
-  ];
-
-  // ── Weakest Link: find lowest dimension across all skills ──────────────
-  // Only dimensions with verified numeric evidence participate; null
-  // (developing / untested) dimensions cannot be a "weakest link".
-  const allDims = [
-    ...listening.map((d) => ({ skill: "Listening", ...d })),
-    ...reading.map((d) => ({ skill: "Reading", ...d })),
-    ...speaking.map((d) => ({ skill: "Speaking", ...d })),
-    ...writing.map((d) => ({ skill: "Writing", ...d })),
-  ].filter((d) => typeof d.score === "number" && d.score > 0);
-
-  const sorted = allDims.sort((a, b) => (a.score as number) - (b.score as number));
-  const weakest = sorted[0] ?? {
-    skill: "Listening",
-    label: "Building first evidence",
-    score: null,
-    evidence: "Not enough verified evidence yet — complete learning sessions and the weakest link will be computed from real data",
-  };
-
+  const standings = rankByNeed(skills);
+  const first = standings[0];
   return {
-    overall,
-    reading,
-    listening,
-    speaking,
-    writing,
-    weakestLink: {
-      skill: weakest.skill,
-      subSkill: weakest.label,
-      score: weakest.score,
-      evidence: weakest.evidence,
-    },
-    errorPatterns: patterns,
-    totalEvents: totalReviews + eventRows.length + listenMissRows.length,
+    ...skills, overall, standings,
+    weakestLink: first?.weakest ? {
+      skill: first.skill, subSkill: first.weakest.label, score: first.weakest.score, evidence: first.weakest.evidence,
+    } : null,
+    errorPatterns,
+    totalEvents: reviews.length + events.length + misses.length,
     lastUpdated: Date.now(),
   };
 }

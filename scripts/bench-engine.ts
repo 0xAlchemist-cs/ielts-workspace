@@ -311,7 +311,7 @@ const homeCalls = async () => {
   const m = await missionSvc.getOrCreateTodayMission(uid);
   const L = learnerSvc.learner(uid);
   await Promise.all([
-    progress.getDashboardStats(L, null),
+    progress.getDashboardStats(L),
     progress.getTodayEvidence(uid),
     progress.getReturningToday(uid),
     expression.getTodaysExpression(L),
@@ -346,7 +346,7 @@ rows.push(await measure("buildLearningMemory", () => memory.buildLearningMemory(
 rows.push(await measure("buildLearningStory", () => story.buildLearningStory(uid)));
 rows.push(await measure("buildGoalPlan", () => goal.buildGoalPlan(uid, "ielts")));
 rows.push(await measure("getReviewBalance", () => retention.getReviewBalance(uid)));
-rows.push(await measure("getDashboardStats", () => progress.getDashboardStats(uid, null)));
+rows.push(await measure("getDashboardStats", () => progress.getDashboardStats(uid)));
 rows.push(await measure("selectAdaptiveTask", () => ieltsEngine.selectAdaptiveTask(uid)));
 flush();
 

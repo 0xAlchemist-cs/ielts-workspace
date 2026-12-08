@@ -442,7 +442,7 @@ function GoalCard({ examLabel, examZh, targetBand, hasTarget }: { examLabel: str
   const [pending, start] = useTransition();
   const [picking, setPicking] = useState(false);
 
-  const pick = (band: number) => {
+  const pick = (band: number | null) => {
     start(async () => {
       await setTargetBandAction(band);
       setPicking(false);
@@ -492,6 +492,11 @@ function GoalCard({ examLabel, examZh, targetBand, hasTarget }: { examLabel: str
               {b.toFixed(1)}
             </button>
           ))}
+          {targetBand !== null && (
+            <button type="button" disabled={pending} onClick={() => pick(null)} className={btn.secondary}>
+              <T en="Clear target" zh="清除目标" />
+            </button>
+          )}
         </div>
       )}
     </section>

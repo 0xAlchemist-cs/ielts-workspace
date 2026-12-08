@@ -71,7 +71,7 @@ const CATEGORY_QUIET: Record<string, { en: string; zh: string }> = {
 export function ReviewSession({
   overdueCount, atRiskCount, tomorrow,
 }: {
-  accuracy30d: number;
+  accuracy30d: number | null;
   overdueCount: number;
   atRiskCount: number;
   tomorrow?: {

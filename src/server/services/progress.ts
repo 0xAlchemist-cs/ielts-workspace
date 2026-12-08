@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { db, sqlite } from "@/db";
 import {
   chunkEvents,
@@ -13,7 +13,7 @@ import {
   chunks as chunksT,
 } from "@/db/schema";
 import { todayKey } from "@/lib/text";
-import { attemptBandEvidence } from "@/lib/evidence";
+import { attemptBandEvidence, retrievalAccuracy } from "@/lib/evidence";
 import { computeFullProfile } from "@/server/services/learning-profile";
 import { asLearner, type LearnerRef } from "@/server/services/learner";
 import type { MissionCounters } from "@/lib/types";
@@ -132,71 +132,31 @@ export interface DashboardStats {
   activeVocabulary: number;
   passiveVocabulary: number;
   activeChunks: number;
-  retrievalAccuracy: number; // % over last 30 days
-  averageStrength: number; // avg chunk retrieval strength
+  retrievalAccuracy: number | null; // % over last 30 days
+  averageStrength: number | null; // avg chunk retrieval strength
   speakingBands: number[]; // recent overall estimates
-  ieltsEstimated: number | null;
-  weakestLink: { area: string; detail: string; count: number };
+  weakestLink: { area: string; detail: string; count: number } | null;
   daysStudied: number;
   dueNow: number;
 }
 
 export async function getDashboardStats(
   ref: LearnerRef,
-  profileIelts: number | null,
 ): Promise<DashboardStats> {
   const L = asLearner(ref);
   const userId = L.userId;
   const month = Date.now() - 30 * 86_400_000;
-  // register the widest review window first, so the profile computed below
-  // narrows it in memory instead of reading review_history a second time
-  const reviewRowsP = L.reviews(month);
-
-  // ── Weakest Link: multi-level drill-down from the full learning profile ──
-  // The counts below come from the rows that profile loads anyway: one read
-  // per table per pass, instead of seven aggregates over the same data.
   const [reviewRows, vocabRows, chunkRows, speaking, fullProfile] = await Promise.all([
-    reviewRowsP,
-    L.vocab(),
-    L.chunks(),
-    L.latestAttempts("speaking"),
-    computeFullProfile(L).catch(() => null), // fallback: simple error-based detection below
+    L.reviews(month + 1), L.vocab(), L.chunks(), L.latestAttempts("speaking"), computeFullProfile(L),
   ]);
-
   const activeV = vocabRows.filter((v) => v.status === "active").length;
   const passiveV = vocabRows.filter((v) => v.status === "passive").length;
   const chunkCount = chunkRows.filter((c) => c.activatedAt !== null).length;
-  const correct = reviewRows.filter((r) => r.correct === 1).length;
-
-  let weakest: DashboardStats["weakestLink"];
-  if (fullProfile) {
-    weakest = {
-      area: `${fullProfile.weakestLink.skill} · ${fullProfile.weakestLink.subSkill}`,
-      detail: fullProfile.weakestLink.evidence,
-      count: fullProfile.errorPatterns.filter((p) => p.severity === "high").length,
-    };
-  } else {
-    const openByCategory = new Map<string, number>();
-    for (const e of await L.errors()) {
-      if (e.status !== "resolved") openByCategory.set(e.category, (openByCategory.get(e.category) ?? 0) + 1);
-    }
-    const topErr = [...openByCategory].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
-    const listeningRows = await db
-      .select({ category: sql<string>`category`, c: sql<number>`count(*)` })
-      .from(sql`listening_misses`)
-      .where(sql`user_id = ${userId}`)
-      .groupBy(sql`category`)
-      .orderBy(desc(sql`count(*)`))
-      .limit(1);
-    const lisTop = listeningRows[0] as { category: string; c: number } | undefined;
-    if (lisTop && lisTop.c > 0) {
-      weakest = { area: `listening · ${lisTop.category}`, detail: `diagnosed ${lisTop.c} times`, count: lisTop.c };
-    } else if (topErr) {
-      weakest = { area: topErr[0], detail: "Your most frequent active error category", count: topErr[1] };
-    } else {
-      weakest = { area: "listening", detail: "Connected speech — words you know but can't hear", count: 0 };
-    }
-  }
+  const weak = fullProfile.weakestLink;
+  const weakest = weak ? {
+    area: `${weak.skill} · ${weak.subSkill}`, detail: weak.evidence,
+    count: fullProfile.errorPatterns.filter((p) => p.severity === "high").length,
+  } : null;
 
   const [daysRow, dueRow] = await Promise.all([
     db
@@ -209,23 +169,15 @@ export async function getDashboardStats(
       .where(and(eq(retrievalItems.userId, userId), sql`${retrievalItems.dueAt} <= ${Date.now()}`)),
   ]);
 
-  // Evidence policy (step-06): the dashboard reads bands through the single
-  // gate — live rows resolve via feedback.overallEstimate (legacy shape
-  // fallback), mock pseudo-bands never surface. The old code read a
-  // non-existent `overall` key, so real bands never showed.
-  const speakingBands = speaking
-    .slice(0, 5)
-    .map((s) => attemptBandEvidence({ feedback: s.feedback, scores: s.ieltsScores }))
-    .filter((n): n is number => n != null);
+  const speakingBands = speaking.flatMap((s) => attemptBandEvidence(s) ?? []).slice(0, 5);
 
   return {
     activeVocabulary: activeV,
     passiveVocabulary: passiveV,
     activeChunks: chunkCount,
-    retrievalAccuracy: reviewRows.length ? Math.round((correct / reviewRows.length) * 100) : 0,
-    averageStrength: Math.round(chunkRows.length ? chunkRows.reduce((a, c) => a + c.retrievalStrength, 0) / chunkRows.length : 0),
+    retrievalAccuracy: retrievalAccuracy(reviewRows),
+    averageStrength: chunkRows.length ? Math.round(chunkRows.reduce((a, c) => a + c.retrievalStrength, 0) / chunkRows.length) : null,
     speakingBands,
-    ieltsEstimated: profileIelts,
     weakestLink: weakest,
     daysStudied: daysRow[0]?.c ?? 0,
     dueNow: dueRow[0]?.c ?? 0,
@@ -295,7 +247,7 @@ export async function getTomorrowPreview(userId: number): Promise<{ count: numbe
 }
 
 /** Last 14 days: daily produced count (quality ≥ 3) and accuracy. */
-export async function getTrend14(userId: number): Promise<{ days: string[]; produced: number[]; accuracy: number[] }> {
+export async function getTrend14(userId: number): Promise<{ days: string[]; produced: number[]; accuracy: (number | null)[] }> {
   const from = Date.now() - 13 * 86_400_000;
   const rows = await db
     .select({
@@ -324,7 +276,7 @@ export async function getTrend14(userId: number): Promise<{ days: string[]; prod
       produced[idx]++;
     }
   }
-  const accuracy = totals.map((t, i) => (t ? Math.round((hits[i] / t) * 100) : 0));
+  const accuracy = totals.map((t, i) => (t ? Math.round((hits[i] / t) * 100) : null));
   return { days, produced, accuracy };
 }
 export async function getReturningToday(userId: number): Promise<string[]> {

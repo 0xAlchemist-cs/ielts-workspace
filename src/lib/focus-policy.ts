@@ -1,13 +1,3 @@
-/* ── Focus policy — pure, shared by the mission engine, the IELTS task
- * engine and the regression suite. No DB, no server imports.
- *
- * Three questions, three pure functions, each answering one line of the
- * same decision "what should I practise next?":
- *   rankByNeed     — which skill is in most need (and its own weak spot)?
- *   chooseFocus    — which one leads this session, and why not the top one?
- *   difficultyFor  — how hard should the task be for that skill?
- *   pickIeltsTask  — which concrete task from the bank? */
-
 import { todayKey } from "./text";
 import { shiftDays } from "./goal-plan-math";
 
@@ -29,34 +19,21 @@ export interface SkillStanding {
   subSkill: string;
 }
 
-/** The four measured skills in need order: weakest verified dimension first,
- *  unmeasured skills last in profile order. The first entry is always the
- *  profile's weakest link. Pure. */
-export function rankByNeed(profile: SkillProfile): SkillStanding[] {
-  const standing = (skill: MeasuredSkill, dims: readonly PolicyDimension[]): SkillStanding => {
-    let low: PolicyDimension | null = null;
-    let lowScore = 0;
-    for (const d of dims) {
-      const score = d.score;
-      if (typeof score !== "number" || score <= 0) continue; // weakestLink's own rule
-      if (!low || score < lowScore) {
-        low = d;
-        lowScore = score;
-      }
+export function rankByNeed<D extends PolicyDimension>(profile: Record<MeasuredSkill, readonly D[]>) {
+  const skills: MeasuredSkill[] = ["listening", "reading", "speaking", "writing"];
+  return skills.map((skill) => {
+    let weakest: (D & { score: number }) | null = null;
+    for (const dimension of profile[skill]) {
+      const { score } = dimension;
+      if (score !== null && (weakest === null || score < weakest.score)) weakest = { ...dimension, score };
     }
-    return { skill, score: low?.score ?? null, subSkill: low?.label ?? "Building first evidence" };
-  };
-  // stable sort: measured first (ascending); ties and unmeasured keep profile order
-  return [
-    standing("listening", profile.listening),
-    standing("reading", profile.reading),
-    standing("speaking", profile.speaking),
-    standing("writing", profile.writing),
-  ].sort((a, b) => Number(a.score == null) - Number(b.score == null) || (a.score ?? 0) - (b.score ?? 0));
+    return { skill, score: weakest?.score ?? null, subSkill: weakest?.label ?? "Building first evidence", weakest };
+  }).sort((a, b) => a.score === null ? Number(b.score !== null) : b.score === null ? -1 : a.score - b.score);
 }
 
 export interface FocusInput {
   standings: readonly SkillStanding[];
+  preferredSkill?: MeasuredSkill;
   /** the previous session's lead skill (lower-case) and date, if any */
   last: { skill: string; date: string } | null;
   /** lower-case skill names flat for a fortnight */
@@ -68,8 +45,7 @@ export interface FocusInput {
 export interface FocusDecision {
   skill: MeasuredSkill;
   subSkill: string;
-  /** the chosen skill's weakest verified dimension; 50 (neutral) when unmeasured */
-  score: number;
+  score: number | null;
   plateaued: boolean;
   /** why this skill and not the one most in need */
   note?: string;
@@ -89,23 +65,26 @@ export function chooseFocus(input: FocusInput): FocusDecision {
   if (!lead) throw new Error("chooseFocus: no standings");
   const repeating = input.last?.skill === lead.skill;
   const pool = repeating ? rest : input.standings;
-  const chosen = pool.find((s) => !input.accelerating.has(s.skill)) ?? pool[0] ?? lead;
+  const measured = pool.filter((s) => s.score !== null);
+  const eligible = measured.length ? measured : pool;
+  const preferred = input.standings.find((s) => s.skill === input.preferredSkill);
+  const chosen = preferred ?? eligible.find((s) => !input.accelerating.has(s.skill)) ?? eligible[0] ?? lead;
   const moved = chosen !== lead;
 
   let note: string | undefined;
-  if (moved && repeating && input.last) {
+  if (!preferred && moved && repeating && input.last) {
     const now = new Date();
     const yesterday = todayKey(new Date(shiftDays(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime(), -1)));
     const when = input.last.date === yesterday ? "Yesterday" : `Your last session (${input.last.date})`;
     note = `${when} also led with ${lead.skill} — rotating to ${chosen.skill}, the next area in need, for balanced training.`;
-  } else if (moved) {
+  } else if (!preferred && moved) {
     note = `${lead.skill} is accelerating — today's focus goes to ${chosen.skill} while it keeps its momentum.`;
   }
 
   return {
     skill: chosen.skill,
     subSkill: chosen.subSkill,
-    score: chosen.score ?? 50,
+    score: chosen.score,
     plateaued: input.plateau.has(chosen.skill),
     ...(note ? { note } : {}),
   };

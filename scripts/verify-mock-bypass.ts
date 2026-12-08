@@ -116,33 +116,24 @@ async function main() {
   await saveSpeak(ua, mockSpeakFb as unknown as object, mockSpeakFb.ielts);
 
   const profA = await computeFullProfile(ua);
-  // `production` is chunk-activation based (not AI-banded) — 0 with no chunks
-  // is the honest no-output fact, not a mock bypass, so it is exempted.
-  const aiScored = (d: { key: string }) => d.key !== "production";
-  const speakNums = profA.speaking.filter((d) => typeof d.score === "number" && aiScored(d));
+  const speakNums = profA.speaking.filter((d) => typeof d.score === "number");
   const writeNums = profA.writing.filter((d) => typeof d.score === "number");
   check("A: speaking dims are null (no verified evidence), got numbers from mock",
     speakNums.length === 0, `${speakNums.map((d) => `${d.key}=${d.score}`).join(", ")}`);
   check("A: writing dims are null (no verified evidence), got numbers from mock",
     writeNums.length === 0, `${writeNums.map((d) => `${d.key}=${d.score}`).join(", ")}`);
-  check("A: weakestLink.score is null (building), not a mock band", profA.weakestLink.score === null,
-    `got ${profA.weakestLink.skill}/${profA.weakestLink.subSkill}=${profA.weakestLink.score}`);
-  const readPara = profA.reading.find((d) => d.key === "paraphrasing");
-  check("A: reading.paraphrasing is null (only writing evidence is mock)", readPara?.score == null,
-    `got ${readPara?.score}`);
-
+  check("A: no measured weakest link", profA.weakestLink === null);
+  check("A: reading remains unmeasured", profA.reading.every((d) => d.score === null));
   const decA = await computeMissionDecision(ua);
-  const weaknessA = decA.factors.find((f) => f.name === "Weakness")!;
-  check("A: mission Weakness factor stays neutral (50) without verified evidence",
-    weaknessA.rawScore === 50, `got ${weaknessA.rawScore}`);
+  check("A: no invented weakness value", !decA.factors.some((f) => f.name === "Weakness"));
   check("A: primarySkill not driven by mock bands (default listening)",
     decA.primarySkill === "listening", `got ${decA.primarySkill}`);
 
   const snapA = await takeDailySnapshot(ua);
-  check("A: trajectory snapshot.speaking is the no-evidence baseline (0), not a mock conversion",
-    snapA.speaking === 0, `got ${snapA.speaking}`);
-  check("A: trajectory snapshot.writing is the no-evidence baseline (0), not a mock conversion",
-    snapA.writing === 0, `got ${snapA.writing}`);
+  check("A: trajectory snapshot.speaking is unknown, not a mock conversion",
+    snapA.speaking === null, `got ${snapA.speaking}`);
+  check("A: trajectory snapshot.writing is unknown, not a mock conversion",
+    snapA.writing === null, `got ${snapA.writing}`);
 
   /* ── Scenario B: real + mock mixed → only real samples count ──────────── */
   const ub = await mkUser("__mock_bypass_b__");
@@ -165,13 +156,9 @@ async function main() {
     byKey(profB.writing, "task_response") === bandTo100(6.5), `got ${byKey(profB.writing, "task_response")}`);
   check("B: writing.lexical averages REAL attempts only (7.0 → 78)",
     byKey(profB.writing, "lexical") === bandTo100(7.0), `got ${byKey(profB.writing, "lexical")}`);
-  check("B: reading.paraphrasing uses newest REAL writing (7.0 → 78), newest is mock",
-    byKey(profB.reading, "paraphrasing") === bandTo100(7.0), `got ${byKey(profB.reading, "paraphrasing")}`);
-
+  check("B: real writing grades do not become reading grades", profB.reading.every((d) => d.score === null));
   const snapB = await takeDailySnapshot(ub);
-  // snapshot.speaking = avg of numeric speaking dims. Real-only dims:
-  // fluency 72, grammar 72, vocabulary 72, naturalness 65, production 0 (no chunks)
-  const expectB = Math.round((72 + 72 + 72 + 65 + 0) / 5);
+  const expectB = 72;
   check("B: trajectory speaking score derived from REAL bands only",
     snapB.speaking === expectB, `got ${snapB.speaking}, want ${expectB}`);
 
@@ -179,13 +166,12 @@ async function main() {
   const uc = await mkUser("__mock_bypass_c__");
   const profC = await computeFullProfile(uc);
   check("C: speaking dims null with no attempts",
-    profC.speaking.every((d) => typeof d.score !== "number" || d.key === "production"));
+    profC.speaking.every((d) => typeof d.score !== "number"));
   check("C: writing dims null with no attempts",
     profC.writing.every((d) => typeof d.score !== "number"));
-  check("C: weakestLink building (null score)", profC.weakestLink.score === null);
+  check("C: weakestLink building (null score)", profC.weakestLink === null);
   const decC = await computeMissionDecision(uc);
-  const weaknessC = decC.factors.find((f) => f.name === "Weakness")!;
-  check("C: Weakness neutral 50 with zero evidence", weaknessC.rawScore === 50, `got ${weaknessC.rawScore}`);
+  check("C: unknown ability evidence contributes no weakness factor", !decC.factors.some((f) => f.name === "Weakness"));
 
   /* ── Scenario D: legacy mock rows (old shape) must not count either ───── */
   const ud = await mkUser("__mock_bypass_d__");
@@ -195,7 +181,7 @@ async function main() {
     { taskResponse: 5.0, coherence: 5.0, lexical: 5.0, grammar: 5.0, overallEstimate: 5.0 });
   const profD = await computeFullProfile(ud);
   check("D: legacy mock speaking row excluded from dims",
-    profD.speaking.filter((d) => typeof d.score === "number" && d.key !== "production").length === 0);
+    profD.speaking.filter((d) => typeof d.score === "number").length === 0);
   check("D: legacy mock writing row excluded from dims",
     profD.writing.filter((d) => typeof d.score === "number").length === 0);
 

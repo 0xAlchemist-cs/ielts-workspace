@@ -124,9 +124,9 @@ async function main() {
     check("mock writing feedback has comparisons", writing.comparisons.length >= 2);
 
     // ⑪ dashboard stats
-    const stats = await getDashboardStats(userId, 6.0);
+    const stats = await getDashboardStats(userId);
     check("dashboard counts active chunks = 1", stats.activeChunks === 1);
-    check("dashboard weakest link is computed from real data", stats.weakestLink.area.length > 0, JSON.stringify(stats.weakestLink));
+    check("dashboard weakest link is either a measured dimension or unknown", stats.weakestLink === null || stats.weakestLink.area.length > 0, JSON.stringify(stats.weakestLink));
 
     // ⑫ mission step marking
     await markStepDone(userId, "reading");

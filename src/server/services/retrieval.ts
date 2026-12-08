@@ -22,7 +22,7 @@ export async function ensureRetrievalItem(
 
 export async function retrievalStats(userId: number): Promise<{
   totalItems: number;
-  accuracy30d: number;
+  accuracy30d: number | null;
   averageStrength: number;
   dueNow: number;
 }> {
@@ -55,7 +55,7 @@ export async function retrievalStats(userId: number): Promise<{
   const histCorrect = histRow?.correct ?? 0;
   return {
     totalItems: totalRow?.c ?? 0,
-    accuracy30d: histTotal ? Math.round((histCorrect / histTotal) * 100) : 0,
+    accuracy30d: histTotal ? Math.round((histCorrect / histTotal) * 100) : null,
     averageStrength: strengthRow?.avg ? Math.round(strengthRow.avg) : 0,
     dueNow: dueRow?.c ?? 0,
   };

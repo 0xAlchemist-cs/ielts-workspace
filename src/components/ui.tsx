@@ -201,7 +201,7 @@ export function Sparkline({
   height = 30,
   color = "#0071e3",
 }: {
-  values: number[];
+  values: (number | null)[];
   width?: number;
   height?: number;
   color?: string;
@@ -209,17 +209,14 @@ export function Sparkline({
   if (values.length < 2) {
     return <div className="h-[30px] w-[132px] rounded bg-black/[0.03]" />;
   }
-  const max = Math.max(...values, 1);
-  const pts = values
-    .map((v, i) => `${(i / (values.length - 1)) * width},${height - 2 - (v / max) * (height - 5)}`)
-    .join(" ");
+  const max = Math.max(...values.flatMap((v) => v ?? []), 1);
+  const path = values.map((value, i) => value === null ? ""
+    : `${i === 0 || values[i - 1] === null ? "M" : "L"} ${(i / (values.length - 1)) * width},${height - 2 - (value / max) * (height - 5)}`).join(" ");
   const last = values[values.length - 1];
-  const lastX = width;
-  const lastY = height - 2 - (last / max) * (height - 5);
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible">
-      <polyline points={pts} fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
-      <circle cx={lastX} cy={lastY} r="2.4" fill={color} />
+      <path d={path} fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
+      {last !== null && <circle cx={width} cy={height - 2 - (last / max) * (height - 5)} r="2.4" fill={color} />}
     </svg>
   );
 }

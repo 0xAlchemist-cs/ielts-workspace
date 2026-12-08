@@ -35,17 +35,11 @@ const SAMPLE_NOUN: Record<string, { en: string; zh: string }> = {
 function whyLine(s: SkillGoal, bilingual: boolean): string {
   const n = s.evidenceCount;
   const noun = SAMPLE_NOUN[s.skill];
-  if (s.currentBand == null) {
-    if (n === 0) {
-      return bilingual
-        ? "还没有评分记录——先完成 3 次，拿到这一科的基线。"
-        : "No graded samples yet — the first 3 set this skill's baseline.";
-    }
-    return bilingual
-      ? `目前只有 ${n} 次评分——再 ${s.samplesNeeded} 次读数就可靠了。`
-      : `Only ${n} graded sample${n > 1 ? "s" : ""} so far — ${s.samplesNeeded} more makes the reading reliable.`;
-  }
+  if (s.currentBand === null) return bilingual ? "暂无可用于对比目标的雅思练习分。" : "No usable IELTS practice band to compare with your target.";
   const cur = band(s.currentBand);
+  if (s.state === "building") return bilingual
+    ? `已有练习均分 ${cur}；还需 ${s.samplesNeeded} 个带分数的样本才能判断差距。`
+    : `Practice band average ${cur}; ${s.samplesNeeded} more banded samples to assess the gap.`;
   const tgt = band(s.targetBand);
   const count = noun ? `${n} ${noun.en}${n > 1 ? "s" : ""}` : `${n} samples`;
   const countZh = noun ? `${n} ${noun.zh}` : `${n} 次`;
@@ -59,15 +53,14 @@ function whyLine(s: SkillGoal, bilingual: boolean): string {
     : `Mean ${cur} over ${count} — at or past target ${tgt}.`;
 }
 
-/* ── Target gap — one track per skill on the 4–9 band scale ──────────────── */
-
 function TargetGapChart({ skills }: { skills: SkillGoal[] }) {
   const bilingual = useBilingual();
   return (
     <div>
       <div className="space-y-3">
         {skills.map((s) => {
-          const measured = s.currentBand != null;
+          const { currentBand, targetBand } = s;
+          const measured = currentBand !== null;
           const short = s.gap != null && s.gap > 0;
           return (
             <div key={s.skill} className="flex items-center gap-3">
@@ -78,15 +71,15 @@ function TargetGapChart({ skills }: { skills: SkillGoal[] }) {
                 {measured && (
                   <div
                     className={`absolute inset-y-0 left-0 rounded-full ${short ? "bg-accent" : "bg-ok"}`}
-                    style={{ width: `${pct(s.currentBand as number)}%` }}
+                    style={{ width: `${pct(currentBand)}%` }}
                   />
                 )}
-                {measured && short && (
+                {measured && targetBand !== null && short && (
                   <div
                     className="absolute inset-y-[2px] border-y border-dashed border-warn-text bg-warn/15"
                     style={{
-                      left: `${pct(s.currentBand as number)}%`,
-                      width: `${pct(s.targetBand as number) - pct(s.currentBand as number)}%`,
+                      left: `${pct(currentBand)}%`,
+                      width: `${pct(targetBand) - pct(currentBand)}%`,
                     }}
                   />
                 )}
@@ -100,8 +93,8 @@ function TargetGapChart({ skills }: { skills: SkillGoal[] }) {
               </div>
               <span className="w-[108px] shrink-0 text-right text-[12px] tabular-nums text-ink-2">
                 {measured
-                  ? `${band(s.currentBand)} → ${band(s.targetBand)}${!short ? " ✓" : ""}`
-                  : bilingual ? "还没有评分证据" : "not measured yet"}
+                  ? `${band(s.currentBand)} → ${band(s.targetBand)}${!short && s.state !== "building" ? " ✓" : ""}`
+                  : bilingual ? "暂无可用练习分" : "no practice band"}
               </span>
             </div>
           );
@@ -168,8 +161,8 @@ export function GoalPlanSection({ plan }: { plan: GoalPlan }) {
               />
             ) : (
               <T
-                en={`Evidence so far · ${band(plan.overallBand)} across the ${measured.length} measured skill${measured.length > 1 ? "s" : ""} (${plan.skills.length - measured.length} still need${plan.skills.length - measured.length === 1 ? "s" : ""} a baseline)`}
-                zh={`当前证据 ${band(plan.overallBand)}——${plan.skills.length} 科里已测 ${measured.length} 科，${plan.skills.length - measured.length} 科还没有基线`}
+                en={`Practice-band average · ${band(plan.overallBand)} across the ${measured.length} measured skill${measured.length > 1 ? "s" : ""} (${plan.skills.length - measured.length} still need${plan.skills.length - measured.length === 1 ? "s" : ""} a baseline)`}
+                zh={`练习分均值 ${band(plan.overallBand)}——${plan.skills.length} 科里已测 ${measured.length} 科，${plan.skills.length - measured.length} 科还没有基线`}
               />
             )}
           </p>

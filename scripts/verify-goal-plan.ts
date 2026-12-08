@@ -134,10 +134,15 @@ async function main() {
     pFresh.skills.every((s) => s.state === "none" && s.samplesNeeded === 3 && s.action.href.length > 0 && s.action.en.length > 0 && s.action.zh.length > 0));
   check("G1: no evidence → no overall band and no ladder",
     pFresh.overallBand === null && pFresh.ladder.length === 0 && pFresh.ladderSkill === null);
-  check("G4: ranks are 1..n, every skill ranked exactly once",
-    new Set(pFresh.skills.map((s) => s.rank)).size === pFresh.skills.length && pFresh.skills.every((s) => typeof s.rank === "number" && s.rank! >= 1 && s.rank! <= pFresh.skills.length));
-  check("G5: minute split sums to the learner's daily minutes",
-    pFresh.skills.reduce((a, s) => a + (s.minutes ?? 0), 0) === 45);
+  check("G4/G5: no target means no target ranking or time allocation",
+    pFresh.skills.every((s) => s.rank === null && s.minutes === null));
+  await setTargetBand(fresh, 7);
+  const firstTarget = await buildGoalPlan(fresh, "ielts");
+  check("G4: an explicit target ranks empty baselines to guide evidence gathering",
+    firstTarget.priority.map((s) => s.rank).join(",") === "1,2,3,4");
+  check("G5: with a target, allocated minutes sum to the learner's budget",
+    firstTarget.skills.reduce((a, s) => a + (s.minutes ?? 0), 0) === firstTarget.dailyMinutes);
+
 
   /* ── G2 · mock-graded essays never draw a band ────────────────────────── */
   const mockUser = await mkUser("__gp_mock__", "ielts", 7);

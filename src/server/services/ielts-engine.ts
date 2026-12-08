@@ -1,14 +1,14 @@
-import { and, desc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { ieltsTasks, ieltsAttempts, ieltsSkillProfiles, chunks } from "@/db/schema";
+import { ieltsTasks, ieltsAttempts, chunks } from "@/db/schema";
 import { CHUNK_DETECT } from "@/lib/chunk-detect";
-import { difficultyFor, pickIeltsTask, chooseFocus, rankByNeed } from "@/lib/focus-policy";
+import { difficultyFor, pickIeltsTask, chooseFocus } from "@/lib/focus-policy";
 import { todayKey } from "@/lib/text";
 import { computeFullProfile } from "@/server/services/learning-profile";
 import { learner } from "@/server/services/learner";
 import { addError } from "@/server/services/bank";
 import { markChunkActivated, logChunkEvent } from "@/server/services/events";
-import type { IeltsSkill, IeltsTask, IeltsMode, BandGap } from "@/lib/types";
+import type { IeltsTask, IeltsMode } from "@/lib/types";
 
 /* ── IELTS Engine: measurement + transfer layer ────────────────────────────
  * Reads the learning system (Profile, Errors, Retrieval) to decide which
@@ -149,7 +149,7 @@ export async function selectAdaptiveTask(
   ]);
 
   // ── Which skill, and why ────────────────────────────────────────────────
-  const standings = rankByNeed(fullProfile);
+  const standings = fullProfile.standings;
   const last = recent[0]
     ? { skill: recent[0].skill.toLowerCase(), date: todayKey(new Date(recent[0].createdAt)) }
     : null;
@@ -183,7 +183,9 @@ export async function selectAdaptiveTask(
     if (item.itemType === "chunk" && state && TRANSFER_READY.has(state) && text) targetChunkTexts.push(text);
   }
 
-  let reason = `Weakest link: ${fullProfile.weakestLink.skill} → ${fullProfile.weakestLink.subSkill}. `;
+  let reason = fullProfile.weakestLink
+    ? `Weakest measured dimension: ${fullProfile.weakestLink.skill} → ${fullProfile.weakestLink.subSkill}. `
+    : "Gathering a graded baseline. ";
   if (focus.skill !== standings[0]!.skill && last) {
     reason += `Just practised ${last.skill} — rotating to ${focus.skill}, the next area in need. `;
   }
@@ -223,17 +225,18 @@ export async function evaluateAttempt(input: {
   const transferResults: { chunkId: number; text: string; status: "retrieved" | "produced" | "transferred" | "avoided" }[] = [];
 
   let score: number | null = null;
-  let band: number | null = null;
 
   const responses = input.responses as Record<string, unknown>;
 
   if (task.questions && Array.isArray(task.questions)) {
     // Objective task (listening/reading)
     let correct = 0;
+    let attempted = false;
     const total = task.questions.length;
     for (let i = 0; i < total; i++) {
       const q = task.questions[i];
-      const userAnswer = String(responses[String(i)] ?? "");
+      const userAnswer = String(responses[String(i)] ?? "").trim();
+      attempted ||= userAnswer.length > 0;
       // tolerant compare: case/whitespace-insensitive; completion answers may carry
       // currency/parenthetical decoration ("(£) 115", "24(th) April", "2,020 kilometres")
       // and accepted variants (listening bank gold pages list slash alternatives)
@@ -257,8 +260,7 @@ export async function evaluateAttempt(input: {
         strategyIssues.push("Left question blank — possible time management issue");
       }
     }
-    score = total ? Math.round((correct / total) * 100) : null;
-    band = score != null ? Math.max(4, Math.min(9, 4 + (score / 100) * 4)) : null;
+    score = attempted ? Math.round((correct / total) * 100) : null;
   } else {
     // Subjective task (speaking/writing) — mock evaluation
     const text = String(responses.text ?? responses.transcript ?? "");
@@ -275,24 +277,17 @@ export async function evaluateAttempt(input: {
       }
     }
 
-    // Mock band estimation
     if (task.skill === "writing") {
       const target = task.taskType === "writing_task2" ? 250 : 150;
-      band = words >= target ? 6 : words >= target * 0.7 ? 5.5 : 5;
-      if (words < target * 0.5) strategyIssues.push("Under word count — task response severely limited");
-    } else if (task.skill === "speaking") {
-      band = words >= 100 ? 6 : words >= 50 ? 5.5 : 5;
-      if (words < 30) strategyIssues.push("Answer too short — develop ideas with reasons and examples");
+      if (words < target * 0.5) strategyIssues.push("Under word count — develop a fuller response");
+    } else if (task.skill === "speaking" && words < 30) {
+      strategyIssues.push("Answer too short — develop ideas with reasons and examples");
     }
-    score = band != null ? Math.round((band / 9) * 100) : null;
-
-    subSkillResults.push({ skill: "overall", correct: (band ?? 5) >= 6, note: `Estimated band ${band}` });
   }
 
   // Strategy vs language error classification
   for (const r of subSkillResults) {
     if (!r.correct) {
-      if (r.skill === "overall") continue; // band estimate ≠ a language error
       // A wrong objective answer is a question miss, not a language error —
       // the review system already re-surfaces missed questions.
       if (r.note.startsWith("Expected:")) {
@@ -314,9 +309,9 @@ export async function evaluateAttempt(input: {
     userId: input.userId,
     taskId: input.taskId,
     mode: input.mode,
-    responses: input.responses,
+    responses: { ...responses, taskSkill: task.skill, source: task.questions ? "objective_practice" : "mock_practice" },
     score,
-    band,
+    band: null,
     subSkillResults,
     transferResults,
     strategyIssues,
@@ -338,117 +333,13 @@ export async function evaluateAttempt(input: {
     });
   }
 
-  // Update IELTS skill profile
-  await updateIeltsSkillProfile(input.userId, task.skill as IeltsSkill, band, subSkillResults, strategyIssues);
-
   return {
     attemptId: attempt.id,
     score,
-    band,
+    band: null,
     subSkillResults,
     transferResults,
     strategyIssues,
     languageErrors,
   };
-}
-
-/** Update per-skill IELTS profile after an attempt. */
-async function updateIeltsSkillProfile(
-  userId: number,
-  skill: IeltsSkill,
-  band: number | null,
-  subSkillResults: { skill: string; correct: boolean; note: string }[],
-  strategyIssues: string[],
-): Promise<void> {
-  const [existing] = await db
-    .select()
-    .from(ieltsSkillProfiles)
-    .where(and(eq(ieltsSkillProfiles.userId, userId), eq(ieltsSkillProfiles.skill, skill)))
-    .limit(1);
-
-  const sampleCount = (existing?.sampleCount ?? 0) + 1;
-  const allAttempts = await db
-    .select({ band: ieltsAttempts.band, taskId: ieltsAttempts.taskId })
-    .from(ieltsAttempts)
-    .where(eq(ieltsAttempts.userId, userId))
-    .orderBy(desc(ieltsAttempts.createdAt))
-    .limit(30);
-  const taskRows = await db.select({ id: ieltsTasks.id, skill: ieltsTasks.skill }).from(ieltsTasks);
-  const validBands = allAttempts
-    .filter((a) => a.band != null && taskRows.find((t) => t.id === a.taskId)?.skill === skill)
-    .map((a) => a.band as number);
-
-  const avgBand = validBands.length ? validBands.reduce((a: number, b: number) => a + b, 0) / validBands.length : (band ?? 5.5);
-  const range = sampleCount >= 10 ? 0.25 : sampleCount >= 3 ? 0.5 : 0.75;
-  const confidence = sampleCount >= 10 ? "high" : sampleCount >= 3 ? "medium" : "low";
-
-  // Update sub-skill scores
-  const subScores = { ...(existing?.subSkillScores ?? {}) };
-  for (const r of subSkillResults) {
-    const prev = subScores[r.skill] ?? 50;
-    subScores[r.skill] = Math.round(prev * 0.7 + (r.correct ? 100 : 0) * 0.3);
-  }
-
-  // Merge strategy issues
-  const allStrategy = [...new Set([...(existing?.strategyIssues ?? []), ...strategyIssues])].slice(0, 5);
-
-  if (existing) {
-    await db.update(ieltsSkillProfiles).set({
-      estimatedBand: avgBand,
-      bandLow: avgBand - range,
-      bandHigh: avgBand + range,
-      confidence,
-      sampleCount,
-      subSkillScores: subScores,
-      strategyIssues: allStrategy,
-      lastAssessedAt: Date.now(),
-    }).where(eq(ieltsSkillProfiles.id, existing.id));
-  } else {
-    await db.insert(ieltsSkillProfiles).values({
-      userId,
-      skill,
-      estimatedBand: avgBand,
-      bandLow: avgBand - range,
-      bandHigh: avgBand + range,
-      confidence,
-      sampleCount,
-      subSkillScores: subScores,
-      strategyIssues: allStrategy,
-      lastAssessedAt: Date.now(),
-    });
-  }
-}
-
-/** Band Gap Analysis: per-skill gap with strategy vs language diagnosis. */
-export async function getBandGaps(userId: number, targetBand: number): Promise<BandGap[]> {
-  const profiles = await db.select().from(ieltsSkillProfiles).where(eq(ieltsSkillProfiles.userId, userId));
-  const skills: IeltsSkill[] = ["listening", "reading", "speaking", "writing"];
-
-  return skills.map((skill) => {
-    const p = profiles.find((x) => x.skill === skill);
-    const current = p?.estimatedBand ?? null;
-
-    if (current == null) {
-      return { skill, current, target: targetBand, gap: targetBand, mainIssue: "No data yet — take an IELTS task", isStrategy: false, recommendation: "Complete a practice task in this skill" };
-    }
-
-    const gap = Math.round((targetBand - current) * 2) / 2;
-    const profile = p as { subSkillScores?: Record<string, number>; strategyIssues?: string[] } | undefined;
-    const weakestSub = Object.entries(profile?.subSkillScores ?? {}).sort((a, b) => a[1] - b[1])[0];
-    const hasStrategyIssues = (profile?.strategyIssues ?? []).length > 0;
-
-    const mainIssue = hasStrategyIssues
-      ? (profile?.strategyIssues ?? [])[0] ?? "Test strategy issue"
-      : weakestSub
-        ? `${weakestSub[0].replace(/_/g, " ")} (${weakestSub[1]}/100)`
-        : "General";
-
-    const recommendation = hasStrategyIssues
-      ? "Practice under timed conditions — the gap is strategy, not language"
-      : gap > 0.5
-        ? `Focus on ${weakestSub?.[0]?.replace(/_/g, " ") ?? "general"} — this is the main language limiter`
-        : "Close to target — maintain current trajectory";
-
-    return { skill, current, target: targetBand, gap, mainIssue, isStrategy: hasStrategyIssues, recommendation };
-  });
 }

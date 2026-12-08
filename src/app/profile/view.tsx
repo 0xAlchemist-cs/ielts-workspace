@@ -15,12 +15,11 @@ import { T, useBilingual } from "@/components/i18n";
 import { plural } from "@/lib/plural";
 import type { CEFR, MissionCounters } from "@/lib/types";
 import type { FullLearningProfile, ErrorPattern } from "@/server/services/learning-profile";
-import type { SkillTrend, Bottleneck } from "@/lib/types";
+import type { SkillTrend } from "@/lib/types";
 import { MemoryInsights, type LearningMemory } from "./memory-insights";
 
 interface TrajectoryData {
   trends: SkillTrend[];
-  bottleneck: Bottleneck | null;
   plateau: { skill: string; detail: string }[];
   acceleration: { skill: string; detail: string }[];
   snapshotCount: number;
@@ -65,15 +64,15 @@ export function ProfileView({
     activeVocabulary: number;
     passiveVocabulary: number;
     activeChunks: number;
-    retrievalAccuracy: number;
-    averageStrength: number;
+    retrievalAccuracy: number | null;
+    averageStrength: number | null;
     daysStudied: number;
     dueNow: number;
     totalItems: number;
     todayFunnel: MissionCounters;
     vocabStatusCounts: { passive: number; active: number };
     chunkCount: number;
-    trend: { days: string[]; produced: number[]; accuracy: number[] };
+    trend: { days: string[]; produced: number[]; accuracy: (number | null)[] };
     listening: { profile: Record<string, string>; misses: Record<string, number> };
   };
   funnel: MissionCounters;
@@ -175,11 +174,10 @@ export function ProfileView({
           </div>
           {readiness.topGap && (
             <p className="mt-4 text-[13px] text-ink-2">
-              <T en="Today's priority: " zh="今日优先：" />
+              <T en="Largest measured target gap: " zh="最大已测目标差距：" />
               <span className="font-semibold text-ink">
                 <T en={readiness.topGap.label.en} zh={readiness.topGap.label.zh} />
               </span>
-              <T en=" — today's plan already leans this way." zh=" —— 今日练习已向它倾斜。" />
             </p>
           )}
         </div>
@@ -272,15 +270,13 @@ export function ProfileView({
         );
       })()}
 
-      {/* Weakest Link — the single most actionable insight (hidden until
-       * verified numeric evidence exists; null = not enough evidence yet) */}
-      {(fullProfile.weakestLink.score ?? 0) > 0 && (
+      {fullProfile.weakestLink && (
         <div className="mb-6 rounded-2xl bg-[#ff3b30]/[0.05] px-6 py-4 shadow-[0_0_0_0.5px_rgba(255,59,48,0.15)]">
           <div className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[#d70015]">
-            <T en="What to focus on · today's practice targets this" zh="今日焦点 · 今日练习针对此安排" />
+            <T en="Lowest measured dimension" zh="最低已测维度" />
           </div>
           <p className="mt-1 text-[18px] font-semibold tracking-[-0.02em] text-ink">
-            {fullProfile.weakestLink.skill} → {fullProfile.weakestLink.subSkill}
+            <span className="capitalize">{fullProfile.weakestLink.skill}</span> → {fullProfile.weakestLink.subSkill}
             <span className="ml-3 font-mono text-[14px] text-[#d70015]">{fullProfile.weakestLink.score}</span>
           </p>
           <p className="mt-1 text-[12px] leading-relaxed text-ink-2">↳ {fullProfile.weakestLink.evidence}</p>
@@ -292,10 +288,10 @@ export function ProfileView({
         <>
       <div className="mb-6 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
         <Stat label="Active Vocab" labelZh="主动词汇" value={stats.activeVocabulary} tone="accent" sub={`+${stats.passiveVocabulary} passive`} />
-        <Stat label="Active Chunks" labelZh="主动语块" value={stats.activeChunks} sub={bilingual ? `强度 ${stats.averageStrength}` : `avg strength ${stats.averageStrength}`} />
-        <Stat label="Retrieval Acc" labelZh="提取正确率" value={`${stats.retrievalAccuracy}%`} sub="near 30 days" />
+        <Stat label="Active Chunks" labelZh="主动语块" value={stats.activeChunks} sub={stats.averageStrength === null ? undefined : bilingual ? `强度 ${stats.averageStrength}` : `avg strength ${stats.averageStrength}`} />
+        <Stat label="Retrieval Acc" labelZh="提取正确率" value={stats.retrievalAccuracy === null ? "—" : `${stats.retrievalAccuracy}%`} sub="near 30 days" />
         <Stat label="Due now" labelZh="待复习" value={stats.dueNow} sub={`${stats.totalItems} tracked`} />
-        <Stat label="Total Events" labelZh="学习事件" value={fullProfile.totalEvents} sub="all modules" />
+        <Stat label="Ledger events" labelZh="学习台账事件" value={fullProfile.totalEvents} sub={bilingual ? "复习、表达使用与漏听诊断" : "Reviews, usage and diagnosed misses"} />
       </div>
 
       {/* Four skills with drill-down */}
@@ -343,7 +339,7 @@ export function ProfileView({
           <div className="flex items-center justify-between gap-3 rounded-xl bg-black/[0.03] px-4 py-3">
             <div>
               <div className="text-[12px] font-semibold uppercase tracking-wide text-ink-3"><T en="Accuracy %" zh="正确率" /></div>
-              <div className="mt-0.5 font-mono text-[18px] font-semibold tabular-nums text-ink">{stats.trend.accuracy[13] ?? 0}%</div>
+              <div className="mt-0.5 font-mono text-[18px] font-semibold tabular-nums text-ink">{stats.trend.accuracy[13] == null ? "—" : `${stats.trend.accuracy[13]}%`}</div>
             </div>
             <Sparkline values={stats.trend.accuracy} color="#34c759" />
           </div>
@@ -372,11 +368,11 @@ export function ProfileView({
             {trajectory.trends.map((t) => (
               <div key={t.key} className="flex items-center gap-3">
                 <span className="w-24 shrink-0 text-[12px] font-medium text-ink-2">{t.label}</span>
-                <span className="w-10 text-right font-mono text-[13px] font-semibold text-ink">{t.current || "—"}</span>
+                <span className="w-10 text-right font-mono text-[13px] font-semibold text-ink">{t.current}</span>
                 <span className={`w-16 text-right font-mono text-[12px] ${
-                  t.trend30 > 0 ? "text-[#1f7a37]" : t.trend30 < 0 ? "text-[#d70015]" : "text-ink-3"
+                  (t.trend30 ?? 0) > 0 ? "text-[#1f7a37]" : (t.trend30 ?? 0) < 0 ? "text-[#d70015]" : "text-ink-3"
                 }`}>
-                  {t.trend30 > 0 ? "+" : ""}{t.trend30}/30d
+                  {t.trend30 === null ? "—" : `${t.trend30 > 0 ? "+" : ""}${t.trend30}/30d`}
                 </span>
                 <Badge tone={t.direction === "improving" ? "success" : t.direction === "declining" ? "danger" : t.direction === "plateau" ? "warn" : "neutral"}>
                   {t.direction === "improving" ? "↗ improving" : t.direction === "declining" ? "↘ declining" : t.direction === "plateau" ? "→ plateau" : "— data"}
@@ -434,7 +430,7 @@ export function ProfileView({
         }}
         className="stagger space-y-4 pb-10"
       >
-        <Card title={<T en="Baseline scores" zh="基线分数" />}>
+        <Card title={<T en="Self-reported baseline scores" zh="自报基线分数" />}>
           <div className="grid grid-cols-5 gap-3">
             {[
               ["ieltsOverall", "Overall", profile.ieltsOverall],
@@ -499,7 +495,7 @@ export function ProfileView({
         </div>
       </form>
 
-      <ProgressBar value={stats.averageStrength} label="Average chunk retrieval strength (all time)" />
+      {stats.averageStrength !== null && <ProgressBar value={stats.averageStrength} label="Average chunk retrieval strength (all time)" />}
     </div>
   );
 }
@@ -520,22 +516,13 @@ function SkillCard({
   drillKey: string | null;
 }) {
   const bilingual = useBilingual();
-  // Average only verified dimensions; unverified (null) ones never drag the
-  // number down or fake it upward — no numeric evidence shows as "—".
-  const numeric = dimensions.filter((d): d is { key: string; label: string; score: number; evidence: string } => typeof d.score === "number");
-  const avg = numeric.length
-    ? Math.round(numeric.reduce((a, d) => a + d.score, 0) / numeric.length)
-    : null;
-
   return (
     <div className="card-specular rounded-2xl bg-white px-5 py-4">
       <div className="mb-3 flex items-center justify-between">
         <div className="text-[13px] font-semibold tracking-[-0.01em] text-ink">
           {title} {bilingual && <span className="ml-1 text-[12px] font-normal text-ink-3">{zh}</span>}
         </div>
-        <span className={`font-mono text-[18px] font-semibold tabular-nums ${avg == null ? "text-ink-3" : avg < 50 ? "text-[#d70015]" : avg < 70 ? "text-[#9a6200]" : "text-[#1f7a37]"}`}>
-          {avg ?? "—"}
-        </span>
+
       </div>
       <div className="space-y-2">
         {dimensions.map((d) => {
@@ -547,19 +534,19 @@ function SkillCard({
                 onClick={() => onDrill(isOpen ? null : `${title}:${d.key}`)}
                 className="flex w-full items-center gap-2 text-left"
               >
-                <span className="w-32 shrink-0 truncate text-[12px] text-ink-2">{d.label}</span>
+                <span className="w-28 shrink-0 truncate text-[12px] text-ink-2 sm:w-32">{d.label}</span>
                 <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/[0.06]">
                   {s !== null ? (
                     <div
                       className={`h-full rounded-full ${s >= 70 ? "bg-[#34c759]" : s >= 40 ? "bg-[#0071e3]" : "bg-[#ff3b30]"}`}
-                      style={{ width: `${Math.max(s, 2)}%` }}
+                      style={{ width: `${s}%` }}
                     />
                   ) : (
                     <div className="h-full w-full bg-black/[0.06]" aria-hidden />
                   )}
                 </div>
-                <span className="w-[70px] shrink-0 text-right font-mono text-[11px] tabular-nums text-ink-3">
-                  {s !== null ? s : <T en="Developing" zh="发展中" />}
+                <span className="min-w-28 shrink-0 whitespace-nowrap text-right font-mono text-[11px] tabular-nums text-ink-3">
+                  {s !== null ? s : <T en="Not measured" zh="未测量" />}
                 </span>
               </button>
               {isOpen && (

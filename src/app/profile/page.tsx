@@ -7,15 +7,17 @@ import { getListeningProfile, missStats } from "@/server/services/listening";
 import { getTrajectory } from "@/server/services/trajectory";
 import { buildReadiness } from "@/server/services/readiness";
 import { buildLearningMemory } from "@/server/services/learning-memory";
+import { learner } from "@/server/services/learner";
 import { ProfileView } from "./view";
 
 export default async function ProfilePage() {
   const cu = await requireUser();
   const userId = cu.user.id;
+  const L = learner(userId);
 
   const [fullProfile, trend, vocab, chunks, retrieval, lProfile, lMisses, trajectory, funnel, evidence, readiness, memory] =
     await Promise.all([
-      computeFullProfile(userId),
+      computeFullProfile(L),
       getTrend14(userId),
       getUserVocabulary(userId),
       getUserChunks(userId),
@@ -25,7 +27,7 @@ export default async function ProfilePage() {
       getTrajectory(userId, 30),
       getTodayFunnel(userId),
       getTodayEvidence(userId),
-      buildReadiness(userId, cu.user.examProfile),
+      buildReadiness(L, cu.user.examProfile),
       buildLearningMemory(userId),
     ]);
 
@@ -47,7 +49,6 @@ export default async function ProfilePage() {
       fullProfile={fullProfile}
       trajectory={{
         trends: trajectory.trends,
-        bottleneck: trajectory.bottleneck,
         plateau: trajectory.plateau,
         acceleration: trajectory.acceleration,
         snapshotCount: trajectory.snapshots.length,
@@ -58,7 +59,7 @@ export default async function ProfilePage() {
         passiveVocabulary: vocab.filter((v) => v.status === "passive").length,
         activeChunks: chunks.filter((c) => c.activatedAt !== null).length,
         retrievalAccuracy: retrieval.accuracy30d,
-        averageStrength: Math.round(chunks.reduce((a, c) => a + c.retrievalStrength, 0) / Math.max(chunks.length, 1)),
+        averageStrength: chunks.length ? Math.round(chunks.reduce((a, c) => a + c.retrievalStrength, 0) / chunks.length) : null,
         daysStudied: 0,
         dueNow: retrieval.dueNow,
         totalItems: retrieval.totalItems,

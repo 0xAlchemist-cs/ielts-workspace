@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
-import { chunks, contents, dailyMissions, type DailyMission } from "@/db/schema";
+import { chunks, contents, dailyMissions, users, type DailyMission } from "@/db/schema";
 import { selectNextContent } from "@/server/services/content-selection";
 import { CHUNK_DETECT } from "@/lib/chunk-detect";
 import { cueCards, genericSpeakingPrompts, speakingPromptByChunk } from "@/lib/banks";
@@ -9,6 +9,7 @@ import { generateReviewQueue } from "@/server/services/retention";
 import { allocateBudget, readMemoryPressure } from "@/server/services/planner";
 import { computeMissionDecision } from "@/server/services/priority-engine";
 import { takeDailySnapshot } from "@/server/services/trajectory";
+import { buildReadiness } from "@/server/services/readiness";
 import { learner, type Learner } from "@/server/services/learner";
 import type { MissionPlan, StepStatus } from "@/lib/types";
 
@@ -112,21 +113,14 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
   const queueLimit = Math.max(12, lite ? 6 : Math.max(6, budget.reviewCount));
   const canonicalBatch = await generateReviewQueue(L, queueLimit);
 
-  // ── Adaptive Priority Engine decides mission composition ────────────────
-  const [decision, gap] = await Promise.all([computeMissionDecision(L, canonicalBatch), topReadinessGap(L)]);
-
-  // ── V12.1: readiness gap biases the primary skill — the engine stays the
-  // single decision-maker; an evidence-backed exam gap outranks its default
-  // rotation when one exists ─────────────────────────────────────────────────
-  let primarySkill = decision.primarySkill;
-  let readinessNote: { en: string; zh: string } | null = null;
-  if (gap && gap.skill !== primarySkill) {
-    primarySkill = gap.skill as typeof primarySkill;
-    readinessNote = {
-      en: `Your ${gap.label.en.toLowerCase()} is the biggest gap vs your target — today leans that way.`,
-      zh: `${gap.label.zh}是你离目标最大的差距——今天向它倾斜。`,
-    };
-  }
+  const [user] = await db.select({ exam: users.examProfile }).from(users).where(eq(users.id, userId));
+  const readiness = await buildReadiness(L, user.exam);
+  const decision = await computeMissionDecision(L, canonicalBatch, (readiness.topGap ?? readiness.practiceFocus)?.skill);
+  const primarySkill = decision.primarySkill;
+  const readinessNote = readiness.practiceFocus ? {
+    en: `Recent graded CET practice points to ${readiness.practiceFocus.label.en.toLowerCase()}.`,
+    zh: `近期有评分的四六级练习表明可以优先练习${readiness.practiceFocus.label.zh}。`,
+  } : null;
 
   // Map engine's recommended length to our lite/full system
   const recommendedLength = decision.recommendedLength;
@@ -199,6 +193,7 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
     rationale: {
       ...decision.rationale,
       planWhy: {
+        evidenceBased: true,
         mode: budget.mode,
         en: [budget.whyEn, readinessNote?.en, focusNote?.en, rescueSetAside?.en].filter(Boolean).join(" "),
         zh: [budget.whyZh, readinessNote?.zh, focusNote?.zh, rescueSetAside?.zh].filter(Boolean).join(" "),
@@ -252,21 +247,10 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
   // trends, plateaus and progress events never moved.
   try {
     await takeDailySnapshot(L);
-  } catch {
-    /* the snapshot journals the day; it is never a condition for the plan */
+  } catch (error) {
+    console.error("Could not record the trajectory after creating the daily mission", error);
   }
   return mission;
-}
-
-/** The learner's largest evidence-backed exam gap, or null. */
-async function topReadinessGap(L: Learner): Promise<{ skill: string; label: { en: string; zh: string } } | null> {
-  try {
-    const { buildReadiness } = await import("@/server/services/readiness");
-    const { getActiveExam } = await import("@/server/current-user");
-    return (await buildReadiness(L, await getActiveExam())).topGap;
-  } catch {
-    return null; /* readiness is an enhancement — never block the mission */
-  }
 }
 
 /** In-place lite/full toggle of a mission plan (step-04). Pure — the caller
@@ -440,8 +424,8 @@ export async function markStepDone(userId: number, step: StepKey): Promise<void>
   // with this morning's version, so only real change is recorded).
   try {
     await takeDailySnapshot(learner(userId));
-  } catch {
-    /* the snapshot journals the day; completing the mission must not fail */
+  } catch (error) {
+    console.error("Could not record the trajectory after completing the daily mission", error);
   }
 }
 

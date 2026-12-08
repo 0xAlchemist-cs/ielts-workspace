@@ -33,7 +33,7 @@ import {
   writingAttempts,
 } from "@/db/schema";
 import type { ExamProfile } from "@/lib/exam-profiles";
-import { attemptBandEvidence, classifyAttemptEvidence } from "@/lib/evidence";
+import { attemptBandEvidence, practiceEvidence } from "@/lib/evidence";
 import {
   activityStreaks,
   heatmapRange,
@@ -82,19 +82,19 @@ const STAGE_LABEL: Record<LearningState, { en: string; zh: string }> = {
 function buildTrend(
   writes: { feedback: unknown; scores: unknown; createdAt: number }[],
   speaks: { feedback: unknown; scores: unknown; createdAt: number }[],
-  practices: { responses: unknown; band: number | null; createdAt: number }[],
+  practices: { responses: unknown; band: number | null; score: number | null; createdAt: number }[],
   targetBand: number | null,
 ): BandTrend[] {
   const graded = (rows: { feedback: unknown; scores: unknown; createdAt: number }[]): BandPoint[] =>
     rows.flatMap((r) => {
       const band = attemptBandEvidence(r);
-      return band == null ? [] : [{ at: r.createdAt, band, source: classifyAttemptEvidence(r) }];
+      return band == null ? [] : [{ at: r.createdAt, band, source: "ai_band_live" }];
     });
   const practicePoints = (skill: string): BandPoint[] =>
     practices.flatMap((a) => {
-      const r = a.responses as { taskSkill?: unknown } | null;
-      if (r?.taskSkill !== skill || typeof a.band !== "number" || a.band <= 0) return [];
-      return [{ at: a.createdAt, band: a.band, source: "deterministic_grade" as const }];
+      const evidence = practiceEvidence(a);
+      return evidence?.skill === skill && evidence.band !== undefined
+        ? [{ at: a.createdAt, band: evidence.band, source: "deterministic_grade" }] : [];
     });
   const points = (skill: string): BandPoint[] => {
     if (skill === "writing") return graded(writes);
@@ -124,7 +124,7 @@ export async function buildProgressCharts(userId: number, exam: ExamProfile): Pr
             .from(speakingAttempts).where(eq(speakingAttempts.userId, userId)).orderBy(asc(speakingAttempts.createdAt))
         : Promise.resolve([]),
       ielts
-        ? db.select({ responses: ieltsAttempts.responses, band: ieltsAttempts.band, createdAt: ieltsAttempts.createdAt })
+        ? db.select({ responses: ieltsAttempts.responses, band: ieltsAttempts.band, score: ieltsAttempts.score, createdAt: ieltsAttempts.createdAt })
             .from(ieltsAttempts).where(eq(ieltsAttempts.userId, userId)).orderBy(asc(ieltsAttempts.createdAt))
         : Promise.resolve([]),
       ielts

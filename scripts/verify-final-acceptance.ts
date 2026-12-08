@@ -229,7 +229,7 @@ async function main() {
   /* ── E7 · snapshot + verified metrics under mixed evidence ── */
   const decision = await computeMissionDecision(uid);
   const snap = await timed("takeDailySnapshot", () => takeDailySnapshot(uid));
-  check("E7: snapshot.estimatedIelts present with 1 real sample", typeof snap.estimatedIelts === "number");
+  check("E7: one live grade does not invent an overall IELTS band", snap.estimatedIelts === null);
   check("E7: verified transfer metric reflects the ledger (0 use events → null)",
     profile.overall.find((d) => d.key === "transfer_rate")?.score == null);
   check("E7: decision is explainable (headline + factors)",

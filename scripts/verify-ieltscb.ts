@@ -161,10 +161,11 @@ async function main() {
     check("⑨ two attempts on one task, history preserved (attempt 1 intact)", attemptsAll.length === 2 && attemptsAll.every((a) => a.taskId === taskId) && attemptsAll[0].id === attemptId1);
     check("⑨ questions never duplicated by re-test", ((await db.select().from(ieltsTasks).where(eq(ieltsTasks.id, taskId!)))[0]?.questions as unknown[])?.length === 13);
 
-    /* ── 10 · readiness consumes imported bands ─────────────────────────── */
     const rd = await buildReadiness(uid, "ielts");
     const reading = rd.skills.find((s) => s.skill === "reading");
-    check("⑩ readiness sees the reading evidence", (reading?.why.en.match(/\d+ attempts?/) ?? reading?.why.en.match(/attempt/)) !== null, reading?.why.en);
+    check("⑩ reading practice is preserved without using passage projections as IELTS bands",
+      reading?.evidenceCount === 2 && reading.bandedSamples === 0 && reading.meanBand === null && reading.state === "building",
+      reading?.why.en);
 
     /* ── 12 · V14.2 external-practice收口 + internal mock retired ────────
      * config-level assertions (import the real modules) + source guards

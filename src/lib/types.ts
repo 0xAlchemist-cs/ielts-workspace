@@ -118,21 +118,22 @@ export interface MissionTransferStep {
 
 /** Daily snapshot of the user's complete learning state — the trajectory data. */
 export interface LearningSnapshot {
+  measured?: true;
   date: string; // YYYY-MM-DD
-  overall: number;
-  reading: number;
-  listening: number;
-  speaking: number;
-  writing: number;
-  retrievalAccuracy: number;
-  transferRate: number;
+  overall: number | null;
+  reading: number | null;
+  listening: number | null;
+  speaking: number | null;
+  writing: number | null;
+  retrievalAccuracy: number | null;
+  transferRate: number | null;
   activeChunks: number;
   activeVocab: number;
   recurringErrors: number;
   studyMinutes: number;
   meaningfulEvents: number;
   estimatedIelts: number | null;
-  bottleneck: string;
+  bottleneck: string | null;
 }
 
 /** A single measurable change in a metric, with full evidence trail. */
@@ -152,26 +153,10 @@ export interface SkillTrend {
   key: string;
   label: string;
   current: number;
-  trend7: number;  // change over 7 days
-  trend30: number; // change over 30 days
+  trend7: number | null;  // change over 7 days
+  trend30: number | null; // change over 30 days
   direction: "improving" | "plateau" | "declining" | "insufficient-data";
   attribution: string[]; // why it changed
-}
-
-export interface Bottleneck {
-  skill: string;
-  rootCause: string;
-  detail: string;
-  recommendation: string;
-}
-
-export interface IeltsReadiness {
-  skill: string;
-  low: number;
-  high: number;
-  confidence: "low" | "medium" | "high";
-  evidenceCount: number;
-  evidenceNote: string;
 }
 
 export type IeltsSkill = "listening" | "reading" | "speaking" | "writing";
@@ -241,24 +226,15 @@ export interface IeltsSkillProfile {
   lastAssessedAt: number | null;
 }
 
-export interface BandGap {
-  skill: IeltsSkill;
-  current: number | null;
-  target: number;
-  gap: number;
-  mainIssue: string;
-  isStrategy: boolean; // true = test strategy, false = language ability
-  recommendation: string;
-}
-
 export interface MissionRationale {
   headline: string;
   factors: { name: string; weight: number; rawScore: number; weightedScore: number; detail: string }[];
-  primaryFocus: { skill: string; subSkill: string; score: number };
+  primaryFocus: { skill: string; subSkill: string; score: number | null };
   diversityNote?: string;
   urgentItems: string[];
   /** V10 planner: one data-backed line about today's balance + mode */
-  planWhy?: { mode: string; en: string; zh: string };
+  planWhy?: {
+    evidenceBased?: true; mode: string; en: string; zh: string };
 }
 
 export interface MissionPlan {

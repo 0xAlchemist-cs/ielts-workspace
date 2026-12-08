@@ -5,7 +5,8 @@ import { computeFullProfile } from "@/server/services/learning-profile";
 import { generateReviewQueue, type ReviewQueueEntry } from "@/server/services/retention";
 import { getTrajectory } from "@/server/services/trajectory";
 import { asLearner, type LearnerRef } from "@/server/services/learner";
-import { chooseFocus, rankByNeed } from "@/lib/focus-policy";
+import { chooseFocus, type MeasuredSkill } from "@/lib/focus-policy";
+import { retrievalAccuracy } from "@/lib/evidence";
 import { plural } from "@/lib/plural";
 import type { MissionRationale } from "@/lib/types";
 
@@ -52,6 +53,7 @@ export async function computeMissionDecision(
   ref: LearnerRef,
   /** the canonical queue, when the caller already built it (≥ 12 entries) */
   queue?: readonly ReviewQueueEntry[],
+  preferredSkill?: MeasuredSkill,
 ): Promise<MissionDecision> {
   const L = asLearner(ref);
   const now = Date.now();
@@ -74,20 +76,13 @@ export async function computeMissionDecision(
   const lastPlan = lastMission?.plan as { rationale?: { primaryFocus?: { skill?: string } } } | null;
   const lastSkill = lastPlan?.rationale?.primaryFocus?.skill;
 
-  // ── Factor 1: Weakness (from learning profile) — weight 0.30 ────────────
-  // weakest.score === null means "no VERIFIED evidence yet": the weakness
-  // factor goes neutral (50) instead of pretending 100 − 0 = max weakness.
   const weakest = fullProfile.weakestLink;
-  const weakestScore = typeof weakest.score === "number" ? weakest.score : 50;
-  const weaknessScore = 100 - weakestScore;
-  const weaknessFactor: PriorityFactor = {
+  const weaknessFactor: PriorityFactor | null = weakest && {
     name: "Weakness",
     weight: 0.30,
-    rawScore: weaknessScore,
-    weightedScore: weaknessScore * 0.30,
-    detail: typeof weakest.score === "number"
-      ? `${weakest.skill} → ${weakest.subSkill} scored ${weakest.score}/100. ${weakest.evidence}`
-      : `${weakest.skill} → ${weakest.subSkill}: ${weakest.evidence}`,
+    rawScore: 100 - weakest.score,
+    weightedScore: (100 - weakest.score) * 0.30,
+    detail: `${weakest.skill} → ${weakest.subSkill} scored ${weakest.score}/100. ${weakest.evidence}`,
   };
 
   // ── Factor 2: Error Risk (from error patterns) — weight 0.25 ───────────
@@ -116,23 +111,13 @@ export async function computeMissionDecision(
     detail: `${plural(overdueCount, "item")} overdue, ${dueSoonCount} due within 24h. Forgetting curve decay active.`,
   };
 
-  // ── Factor 4: IELTS Relevance — weight 0.15 ─────────────────────────────
-  // No attempts this week is no evidence either way. It used to score as 0%
-  // accuracy — the worst possible week — for a learner who simply had not
-  // reviewed yet. Neutral 50, the same rule the weakness factor follows.
-  const weekFailures = recentReviews.filter((r) => r.correct === 0).length;
-  const recentAccuracy = recentReviews.length
-    ? Math.round((recentReviews.filter((r) => r.correct === 1).length / recentReviews.length) * 100)
-    : 0;
-  const ieltsScore = recentReviews.length ? Math.max(0, 100 - recentAccuracy) : 50;
-  const ieltsFactor: PriorityFactor = {
+  const recentAccuracy = retrievalAccuracy(recentReviews);
+  const ieltsFactor: PriorityFactor | null = recentAccuracy === null ? null : {
     name: "IELTS Relevance",
     weight: 0.15,
-    rawScore: ieltsScore,
-    weightedScore: ieltsScore * 0.15,
-    detail: recentReviews.length
-      ? `Recent accuracy: ${recentAccuracy}% (${plural(recentReviews.length, "attempt")}, ${plural(weekFailures, "failure")} this week).`
-      : "No retrieval attempts this week — neutral until there is evidence.",
+    rawScore: 100 - recentAccuracy,
+    weightedScore: (100 - recentAccuracy) * 0.15,
+    detail: `Recent retrieval accuracy: ${recentAccuracy}% (${plural(recentReviews.length, "attempt")} this week).`,
   };
 
   // ── Factor 5: Transfer Value (cross-module items) — weight 0.10 ─────────
@@ -165,8 +150,9 @@ export async function computeMissionDecision(
 
   // ── Trajectory feedback: which skill leads, and whether it is flat ──────
   const focus = chooseFocus({
-    standings: rankByNeed(fullProfile),
-    last: lastSkill ? { skill: String(lastSkill).toLowerCase(), date: lastMission!.date } : null,
+    standings: fullProfile.standings,
+    preferredSkill,
+    last: lastMission && lastSkill ? { skill: lastSkill.toLowerCase(), date: lastMission.date } : null,
     plateau: new Set(trajectory.plateau.map((p) => p.skill.toLowerCase())),
     accelerating: new Set(trajectory.acceleration.map((a) => a.skill.toLowerCase())),
   });
@@ -181,7 +167,7 @@ export async function computeMissionDecision(
   // co-decide the day's length. The declared shares are relative magnitudes
   // (they historically summed to 110%); the rationale UI displays both weight
   // and weightedScore, so both must live on a true 0-1 scale. ──────────────
-  const factors = [weaknessFactor, errorRiskFactor, urgencyFactor, ieltsFactor, transferFactor, decayFactor];
+  const factors = [weaknessFactor, errorRiskFactor, urgencyFactor, ieltsFactor, transferFactor, decayFactor].filter((f) => f !== null);
   const weightSum = factors.reduce((a, f) => a + f.weight, 0);
   for (const f of factors) {
     f.weight = f.weight / weightSum;

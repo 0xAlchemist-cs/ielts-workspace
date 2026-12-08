@@ -70,7 +70,7 @@ const randomProfile = (): SkillProfile => ({
     listening: [{ label: "detail", score: 70 }],
     reading: [{ label: "vocab", score: null }, { label: "detail", score: 30 }],
     speaking: [{ label: "fluency", score: 45 }],
-    writing: [{ label: "grammar", score: 0 }], // 0 = never verified
+    writing: [{ label: "grammar", score: null }],
   };
   const s = rankByNeed(p);
   check("P1: weakest verified dimension first, unmeasured last in profile order",
@@ -79,10 +79,9 @@ const randomProfile = (): SkillProfile => ({
     && s[3]!.score === null && s[3]!.subSkill === "Building first evidence",
     s.map((x) => `${x.skill}:${x.score}`).join(" "));
 
-  // the rule computeFullProfile used for weakestLink before the module existed
-  const oldWeakest = (prof: SkillProfile) => {
+  const measuredMinimum = (prof: SkillProfile) => {
     const all = SKILLS.flatMap((skill) => prof[skill].map((d) => ({ skill, ...d })));
-    const sorted = all.filter((d) => typeof d.score === "number" && d.score > 0).sort((a, b) => (a.score as number) - (b.score as number));
+    const sorted = all.flatMap((d) => d.score === null ? [] : [{ skill: d.skill, score: d.score }]).sort((a, b) => a.score - b.score);
     return sorted[0]?.skill ?? "listening";
   };
   let mismatch = 0;
@@ -90,7 +89,7 @@ const randomProfile = (): SkillProfile => ({
   for (let i = 0; i < 2000; i++) {
     const prof = randomProfile();
     const s2 = rankByNeed(prof);
-    if (s2[0]!.skill !== oldWeakest(prof)) mismatch++;
+    if (s2[0]!.skill !== measuredMinimum(prof)) mismatch++;
     if (s2[0]!.score != null) measuredLead++;
     // need order holds: measured ascending, ties/unmeasured keep profile order
     for (let a = 1; a < s2.length; a++) {
@@ -100,7 +99,7 @@ const randomProfile = (): SkillProfile => ({
       if (x.score != null && y.score != null && y.score < x.score) mismatch++;
     }
   }
-  check("P1: first entry is the profile's weakest link — 2,000 random profiles vs the previous rule", mismatch === 0, `${mismatch} mismatches, ${measuredLead} with a measured lead`);
+  check("P1: first entry is the profile's weakest link — 2,000 random profiles against the minimum of actual measurements", mismatch === 0, `${mismatch} mismatches, ${measuredLead} with a measured lead`);
 }
 
 /* ── P2 ─────────────────────────────────────────────────────────────────── */
@@ -141,7 +140,7 @@ const randomProfile = (): SkillProfile => ({
     && !chooseFocus({ standings, last: null, plateau: new Set(["reading"]), accelerating: none }).plateaued);
 
   const unmeasured = chooseFocus({ standings: [{ skill: "listening", score: null, subSkill: "Building first evidence" }], last: null, plateau: none, accelerating: none });
-  check("P2: an unmeasured focus scores neutral 50", unmeasured.score === 50 && unmeasured.skill === "listening");
+  check("P2: an unmeasured focus has no score", unmeasured.score === null && unmeasured.skill === "listening");
 }
 
 /* ── P3 ─────────────────────────────────────────────────────────────────── */

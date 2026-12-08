@@ -29,7 +29,7 @@ export type ReviewRow = typeof schema.reviewHistory.$inferSelect;
 /** The evidence slice of a graded speaking/writing attempt. */
 export interface AttemptRow {
   feedback: unknown;
-  ieltsScores: unknown;
+  scores: unknown;
   createdAt: number;
 }
 export type AttemptKind = "speaking" | "writing";
@@ -63,9 +63,7 @@ export interface Learner {
   lastReviewAt(): Promise<number | null>;
   /** the newest ATTEMPT_WINDOW graded attempts of one kind, newest first */
   latestAttempts(kind: AttemptKind): Promise<AttemptRow[]>;
-  /** the feedback column of EVERY attempt of one kind — mock-vs-live counts
-   *  need the whole history, not a recent slice */
-  attemptFeedback(kind: AttemptKind): Promise<unknown[]>;
+  latestPractice(): Promise<{ responses: unknown; band: number | null; score: number | null }[]>;
   /** chunks with ≥1 successful retention check across the whole history */
   retainedChunkIds(): Promise<Set<number>>;
 }
@@ -142,25 +140,17 @@ export function learner(userId: number): Learner {
       let p = memo.get(kind);
       if (!p) {
         const t = attemptTable(kind);
-        p = db.select({ feedback: t.feedback, ieltsScores: t.ieltsScores, createdAt: t.createdAt })
+        p = db.select({ feedback: t.feedback, scores: t.ieltsScores, createdAt: t.createdAt })
           .from(t).where(mine(t)).orderBy(desc(t.createdAt)).limit(ATTEMPT_WINDOW);
         memo.set(kind, p);
       }
       return p;
     };
   })();
-  const attemptFeedback = (() => {
-    const memo = new Map<AttemptKind, Promise<unknown[]>>();
-    return (kind: AttemptKind) => {
-      let p = memo.get(kind);
-      if (!p) {
-        const t = attemptTable(kind);
-        p = db.select({ feedback: t.feedback }).from(t).where(mine(t)).then((rows) => rows.map((r) => r.feedback));
-        memo.set(kind, p);
-      }
-      return p;
-    };
-  })();
+  const practice = schema.ieltsAttempts;
+  const latestPractice = once(() =>
+    db.select({ responses: practice.responses, band: practice.band, score: practice.score })
+      .from(practice).where(mine(practice)).orderBy(desc(practice.createdAt), desc(practice.id)).limit(30));
   const retainedChunkIds = once(async () => {
     const rows = await db
       .select({ itemId: schema.retrievalItems.itemId })
@@ -177,6 +167,6 @@ export function learner(userId: number): Learner {
 
   return {
     userId, profile, items, chunks, vocab, errors, events, listeningMisses, contentHistory,
-    reviews, latestReviews, lastReviewAt, latestAttempts, attemptFeedback, retainedChunkIds,
+    reviews, latestReviews, lastReviewAt, latestAttempts, latestPractice, retainedChunkIds,
   };
 }

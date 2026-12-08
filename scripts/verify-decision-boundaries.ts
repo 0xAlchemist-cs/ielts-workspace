@@ -140,8 +140,8 @@ async function main() {
   /* ── D5 · no ability evidence → engine stays neutral (locked since 01) ── */
   const fresh = await mkUser("__dec_fresh__", 45);
   const decision = await computeMissionDecision(fresh);
-  check("D5: fresh learner — weakness factor neutral (50)",
-    decision.factors.find((f) => f.name === "Weakness")?.rawScore === 50);
+  check("D5: fresh learner — no fictitious weakness factor",
+    !decision.factors.some((f) => f.name === "Weakness"));
   check("D5: fresh learner — default primary listening",
     decision.primarySkill === "listening", `got ${decision.primarySkill}`);
   check("D5: decision carries an explainable headline",
@@ -149,7 +149,8 @@ async function main() {
 
   /* ── D6 · Readiness topGap overrides the engine's skill (V12.1, locked) ── */
   const gapUser = await mkUser("__dec_gap__", 45);
-  await db.insert(learningProfiles).values({ userId: gapUser }); // second row ignored
+  const { setTargetBand } = await import("../src/server/services/readiness");
+  await setTargetBand(gapUser, 7);
   for (let i = 0; i < 3; i++) {
     await db.insert(writingAttempts).values({
       userId: gapUser, taskType: "task2", prompt: "p", text: "t",
@@ -158,15 +159,10 @@ async function main() {
     });
   }
   const mGap = await generateTodayMission(gapUser);
-  const gapPlan = mGap.plan as {
-    rationale?: { planWhy?: { en?: string } };
-    reading?: { contentId?: number };
-    retrieval?: { itemIds?: number[] };
-  };
-  const gapNote = (gapPlan.rationale?.planWhy?.en ?? "").toLowerCase();
-  check("D6: writing gap evidence flips the day toward writing",
-    gapNote.includes("writing") || gapNote.includes("差距") || gapNote.includes("gap"),
-    `why="${gapPlan.rationale?.planWhy?.en ?? ""}"`);
+  const gapPlan = mGap.plan as { rationale?: { primaryFocus?: { skill: string; score: number | null } } };
+  check("D6: an explicit target gap directs the mission and its own rationale",
+    gapPlan.rationale?.primaryFocus?.skill === "writing" && gapPlan.rationale.primaryFocus.score === 56,
+    JSON.stringify(gapPlan.rationale?.primaryFocus));
 
   /* ── D7 · mission assembly: one row, reviewCount-capped batch ── */
   const rows = await db.select().from(dailyMissions).where(eq(dailyMissions.userId, gapUser));

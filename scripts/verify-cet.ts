@@ -86,7 +86,7 @@ async function main() {
     check("readiness phrases are practice-performance (never claim official)", rd4.skills.every((s) => !s.why.en.startsWith("official") && !/Estimated CET/.test(s.why.en)));
 
     // ── 12-13 · planner + readiness → topGap ───────────────────────────────
-    check("readiness topGap = reading (real gap)", rd4.topGap?.skill === "reading", rd4.topGap?.skill ?? "null");
+    check("CET practice focus is reading without a personal IELTS gap", rd4.practiceFocus?.skill === "reading" && rd4.topGap === null && rd4.targetBand === null, rd4.practiceFocus?.skill ?? "null");
 
     // ── 14-15 · exam vs learning mode ───────────────────────────────────────
     const examMode = await submitCetAttempt({ userId: u4, taskId: reading4.id, mode: "exam", responses: perfect });

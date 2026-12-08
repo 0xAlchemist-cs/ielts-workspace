@@ -1,19 +1,3 @@
-/* ── Goal plan — the learner's target band (Settings) turned into an order of
- * attack. Derived on demand from the SAME evidence the readiness card reads
- * (buildReadiness); nothing is stored, nothing is predicted.
- *
- * What the plan states, and nothing more:
- *   · where each skill measurably stands (mean of live graded samples) and
- *     how far that is from the target — or that it is not measured yet;
- *   · which skill to attack first (largest gap, then the unmeasured ones);
- *   · how the learner's own daily minutes split across them;
- *   · the next concrete step per skill.
- * It never claims when a target will be reached — that would be a score
- * prediction, and this product does not make those. */
-
-import { eq } from "drizzle-orm";
-import { db } from "@/db";
-import { learningProfiles } from "@/db/schema";
 import type { ExamProfile } from "@/lib/exam-profiles";
 import {
   gapToTarget,
@@ -24,6 +8,8 @@ import {
 } from "@/lib/goal-plan-math";
 import type { GoalPlan, SkillGoal } from "@/lib/goal-plan-types";
 import type { SkillReadiness } from "@/lib/readiness-types";
+import { learner } from "./learner";
+import { evidenceMean } from "@/lib/evidence";
 import { buildReadiness } from "./readiness";
 
 type ActionBucket = "measure" | "push" | "hold";
@@ -33,12 +19,12 @@ type ActionBucket = "measure" | "push" | "hold";
  * below target. "hold": at or past target. */
 const ACTION: Record<string, Record<ActionBucket, { href: string; en: string; zh: string }>> = {
   reading: {
-    measure: { href: "/ielts", en: "Do 3 reading practice sets to get a graded baseline", zh: "做 3 组阅读练习，拿到评分基线" },
+    measure: { href: "/ielts", en: "Import a full reading practice report with a band estimate", zh: "导入一份带估分的完整阅读练习报告" },
     push: { href: "/ielts", en: "Short reading sets, then review every miss", zh: "短套阅读练习，逐题复盘错因" },
     hold: { href: "/ielts", en: "One reading set a week keeps the level", zh: "每周一组阅读，保持手感" },
   },
   listening: {
-    measure: { href: "/ielts", en: "Do 3 listening practice sets to get a graded baseline", zh: "做 3 组听力练习，拿到评分基线" },
+    measure: { href: "/ielts", en: "Practise listening and review your accuracy; these sets do not produce a band", zh: "完成听力练习并复盘正确率；站内套题不换算雅思分" },
     push: { href: "/ielts", en: "Listening sets, then shadow the parts you miss", zh: "听力套题，再对漏听段落做跟读" },
     hold: { href: "/ielts", en: "One listening set a week keeps the level", zh: "每周一组听力，保持手感" },
   },
@@ -48,7 +34,7 @@ const ACTION: Record<string, Record<ActionBucket, { href: string; en: string; zh
     hold: { href: "/writing", en: "One timed essay a week keeps the level", zh: "每周一篇限时写作，保持水平" },
   },
   speaking: {
-    measure: { href: "/external", en: "Log 3 speaking sessions with your coach or the AI", zh: "和教练或 AI 完成 3 轮口语并记录" },
+    measure: { href: "/external", en: "Complete 3 graded speaking rounds", zh: "完成 3 轮有评分的口语练习" },
     push: { href: "/external", en: "Ten recorded minutes a day — replay and note one fix", zh: "每天 10 分钟录音口语，回听记一个改进点" },
     hold: { href: "/external", en: "Two speaking sessions a week keep the level", zh: "每周两轮口语，保持水平" },
   },
@@ -66,16 +52,10 @@ function bucketOf(state: SkillReadiness["state"]): ActionBucket {
 }
 
 export async function buildGoalPlan(userId: number, exam: ExamProfile): Promise<GoalPlan> {
-  const [readiness, [profile]] = await Promise.all([
-    buildReadiness(userId, exam),
-    db
-      .select({ dailyMinutes: learningProfiles.dailyMinutes, targetBand: learningProfiles.targetBand })
-      .from(learningProfiles)
-      .where(eq(learningProfiles.userId, userId))
-      .limit(1),
-  ]);
+  const L = learner(userId);
+  const [readiness, profile] = await Promise.all([buildReadiness(L, exam), L.profile()]);
   const supportsTarget = exam === "ielts";
-  const targetBand = supportsTarget ? readiness.targetBand : null;
+  const targetBand = readiness.targetBand;
 
   const bySkill = new Map(readiness.skills.map((s) => [s.skill, s]));
   const ordered: SkillReadiness[] = [
@@ -102,7 +82,7 @@ export async function buildGoalPlan(userId: number, exam: ExamProfile): Promise<
   });
 
   const priority = sortSkillsByPriority(skills);
-  if (supportsTarget) {
+  if (targetBand !== null) {
     priority.forEach((s, i) => {
       s.rank = i + 1;
     });
@@ -112,13 +92,10 @@ export async function buildGoalPlan(userId: number, exam: ExamProfile): Promise<
     });
   }
 
-  const measured = skills.filter((s) => s.currentBand != null);
-  const overallBand = measured.length
-    ? measured.reduce((a, s) => a + (s.currentBand ?? 0), 0) / measured.length
-    : null;
+  const overallBand = evidenceMean(skills.flatMap((s) => s.currentBand ?? []));
   // the ladder climbs the first skill that is measured AND still short of
   // the target — the one place where progress toward the goal is countable
-  const climb = supportsTarget ? priority.find((s) => (s.gap ?? 0) > 0) : undefined;
+  const climb = supportsTarget ? priority.find((s) => s.gap !== null && s.gap > 0) : undefined;
 
   return {
     exam,

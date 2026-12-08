@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useTransition } from "react";
 import Link from "next/link";
 import { markStepAction } from "@/app/actions";
-import { Badge, Card, MockBadge, ProgressBar, btn, inputCls } from "@/components/ui";
+import { Badge, Card, ProgressBar, btn, inputCls } from "@/components/ui";
 import { toast } from "@/components/motion";
 import { Segmented } from "@/components/motion";
 import { T, useBilingual } from "@/components/i18n";
@@ -24,9 +24,7 @@ const SKILL_LABEL: Record<string, string> = {
 };
 
 function translateNote(note: string): string {
-  let m = note.match(/^Estimated band (\d(\.\d)?)$/);
-  if (m) return `估算 ${m[1]} 分（满分 9）`;
-  m = note.match(/^Expected: "(.*)", got: "(.*)"$/);
+  const m = note.match(/^Expected: "(.*)", got: "(.*)"$/);
   if (m) return `正确答案："${m[1]}"，你答：${m[2] === "(blank)" ? "未作答" : `"${m[2]}"`}`;
   return note;
 }
@@ -35,8 +33,8 @@ function translateDiagnosis(s: string): string {
   const canned: Record<string, string> = {
     "Left question blank — possible time management issue":
       "有题目空着未答 —— 可能是时间分配问题",
-    "Under word count — task response severely limited":
-      "字数不足 —— 任务回应严重受限",
+    "Under word count — develop a fuller response":
+      "字数不足——试着写得更完整",
     "Answer too short — develop ideas with reasons and examples":
       "回答太短 —— 用理由和例子展开观点",
   };
@@ -63,14 +61,13 @@ interface TaskData {
 interface AttemptResult {
   attemptId: number;
   score: number | null;
-  band: number | null;
   subSkillResults: { skill: string; correct: boolean; note: string }[];
   transferResults: { chunkId: number; text: string; status: string }[];
   strategyIssues: string[];
   languageErrors: string[];
 }
 
-export function IeltsEngineView({ targetBand }: { targetBand: number }) {
+export function IeltsEngineView() {
   const bilingual = useBilingual();
   const [mode, setMode] = useState<Mode>("learning");
   const [stage, setStage] = useState<Stage>("select");
@@ -336,34 +333,14 @@ export function IeltsEngineView({ targetBand }: { targetBand: number }) {
       {/* Stage: results */}
       {stage === "result" && result && task && (
         <div className="enter mx-auto max-w-3xl space-y-4">
-          {/* Score */}
-          <Card
-            title={<T en="IELTS Performance" zh="雅思表现" />}
-            right={<MockBadge />}
-            subtitle={
-              <T
-                en="Band = estimated IELTS score (4–9). Score = raw accuracy. The higher your expressions count, the more of your bank you actually used."
-                zh="Band = 雅思估算分（4–9 分制）。Score = 客观答对率。表达迁移 = 你在任务里自主用出的目标表达数量，越多越好。"
-              />
-            }
-          >
-            <div className="grid grid-cols-3 gap-3">
+          <Card title={<T en="Practice result" zh="练习结果" />}>
+            <div className="grid grid-cols-2 gap-3">
               <div className="rounded-xl bg-black/[0.03] py-3 text-center">
                 <div className="text-[11px] font-semibold uppercase text-ink-3">
-                  <T en="Band" zh="雅思估算分" />
+                  <T en="Accuracy" zh="答对率" />
                 </div>
-                <div className="font-mono text-[22px] font-semibold text-ink">{result.band?.toFixed(1) ?? "—"}</div>
-                <div className="text-[10.5px] text-ink-3">
-                  <T en="examiner estimate" zh="考官视角估分" />
-                </div>
-              </div>
-              <div className="rounded-xl bg-black/[0.03] py-3 text-center">
-                <div className="text-[11px] font-semibold uppercase text-ink-3">
-                  <T en="Score" zh="答对率" />
-                </div>
-                <div className="font-mono text-[22px] font-semibold text-ink">{result.score ?? "—"}%</div>
-                <div className="text-[10.5px] text-ink-3">
-                  <T en="questions correct" zh="客观题正确率" />
+                <div className="font-mono text-[22px] font-semibold text-ink">
+                  {result.score === null ? <T en="Not graded" zh="未评分" /> : `${result.score}%`}
                 </div>
               </div>
               <div className="rounded-xl bg-[#34c759]/[0.08] py-3 text-center">

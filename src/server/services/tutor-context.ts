@@ -2,8 +2,10 @@ import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   errors, chunks, reviewHistory, learningProfiles,
-  retrievalItems, chunkEvents, learningSnapshots, ieltsSkillProfiles,
+  retrievalItems, chunkEvents, learningSnapshots, users,
 } from "@/db/schema";
+import { buildReadiness } from "./readiness";
+import type { LearningSnapshot } from "@/lib/types";
 import { plural } from "@/lib/plural";
 
 /* ── Tutor Context Builder ─────────────────────────────────────────────────
@@ -20,13 +22,13 @@ export interface TutorContext {
   /** relevant LanguageItems (chunks the user has that match the query) */
   relevantChunks: { text: string; meaningEn: string; strength: number; state: string }[];
   /** recent retrieval performance (last 7 days, compact) */
-  recentAccuracy: number;
+  recentAccuracy: number | null;
   recentAttempts: number;
   /** active learning state (compact) */
   activeItems: number;
   retentionScore: number;
   /** latest trajectory snapshot (compact) */
-  lastSnapshot: { overall: number; listening: number; reading: number; speaking: number; writing: number } | null;
+  lastSnapshot: Pick<LearningSnapshot, "listening" | "reading" | "speaking" | "writing"> | null;
   /** IELTS readiness (compact) */
   ieltsBands: Record<string, number | null>;
   /** tutor insights from past conversations */
@@ -44,10 +46,10 @@ export async function buildTutorContext(
   const queryWords = queryLower.replace(/[^a-z\s]/g, "").split(/\s+/).filter((w) => w.length > 2);
 
   // ── Profile (single row) ─────────────────────────────────────────────────
-  const [profile] = await db
-    .select({ cefr: learningProfiles.cefr, ieltsOverall: learningProfiles.ieltsOverall, immersionLevel: learningProfiles.immersionLevel })
-    .from(learningProfiles)
-    .where(eq(learningProfiles.userId, userId))
+  const [user] = await db
+    .select({ exam: users.examProfile, cefr: learningProfiles.cefr, immersionLevel: learningProfiles.immersionLevel })
+    .from(users).leftJoin(learningProfiles, eq(learningProfiles.userId, users.id))
+    .where(eq(users.id, userId))
     .limit(1);
 
   // ── Relevant errors: match query words against the live error bank ──────
@@ -104,7 +106,7 @@ export async function buildTutorContext(
     .where(and(eq(reviewHistory.userId, userId), gte(reviewHistory.createdAt, week)));
 
   const recentAttempts = reviewStats?.total ?? 0;
-  const recentAccuracy = recentAttempts ? Math.round(((reviewStats.correct ?? 0) / recentAttempts) * 100) : 0;
+  const recentAccuracy = recentAttempts ? Math.round(((reviewStats.correct ?? 0) / recentAttempts) * 100) : null;
 
   // ── Active items + retention ────────────────────────────────────────────
   const [itemStats] = await db
@@ -123,17 +125,10 @@ export async function buildTutorContext(
     .orderBy(desc(learningSnapshots.date))
     .limit(1);
 
-  const lastSnapshot = snap?.snapshot
-    ? { overall: snap.snapshot.overall, listening: snap.snapshot.listening, reading: snap.snapshot.reading, speaking: snap.snapshot.speaking, writing: snap.snapshot.writing }
-    : null;
-
-  // ── IELTS readiness ─────────────────────────────────────────────────────
-  const ieltsRows = await db
-    .select({ skill: ieltsSkillProfiles.skill, band: ieltsSkillProfiles.estimatedBand })
-    .from(ieltsSkillProfiles)
-    .where(eq(ieltsSkillProfiles.userId, userId));
-  const ieltsBands: Record<string, number | null> = {};
-  for (const r of ieltsRows) ieltsBands[r.skill] = r.band;
+  const last = snap?.snapshot;
+  const lastSnapshot = last?.measured ? { listening: last.listening, reading: last.reading, speaking: last.speaking, writing: last.writing } : null;
+  const readiness = await buildReadiness(userId, user.exam);
+  const ieltsBands = Object.fromEntries(readiness.skills.flatMap((s) => s.meanBand === null ? [] : [[s.skill, s.meanBand]]));
 
   // ── Tutor insights from past conversations ──────────────────────────────
   const insightRows = await db
@@ -145,9 +140,9 @@ export async function buildTutorContext(
   const insights = insightRows.map((r) => r.detail).filter(Boolean);
 
   return {
-    cefr: profile?.cefr ?? "B1",
-    ieltsTarget: profile?.ieltsOverall ?? null,
-    immersionLevel: profile?.immersionLevel ?? 1,
+    cefr: user.cefr ?? "B1",
+    ieltsTarget: readiness.targetBand,
+    immersionLevel: user.immersionLevel ?? 1,
     relevantErrors,
     relevantChunks,
     recentAccuracy,
@@ -165,7 +160,7 @@ export function contextToPrompt(ctx: TutorContext): string {
   const parts: string[] = [];
 
   parts.push(`Learner profile: CEFR ${ctx.cefr}, IELTS target ${ctx.ieltsTarget ?? "not set"}.`);
-  parts.push(`Recent retrieval: ${ctx.recentAccuracy}% accuracy over ${plural(ctx.recentAttempts, "attempt")} (7 days).`);
+  parts.push(`Recent retrieval (7 days): ${ctx.recentAccuracy === null ? "not measured" : `${ctx.recentAccuracy}% accuracy over ${plural(ctx.recentAttempts, "attempt")}`}.`);
   parts.push(`Active language items: ${ctx.activeItems}, average retention score: ${ctx.retentionScore}/100.`);
 
   if (ctx.relevantErrors.length > 0) {
@@ -177,11 +172,11 @@ export function contextToPrompt(ctx: TutorContext): string {
   }
 
   if (ctx.lastSnapshot) {
-    parts.push(`Latest skill scores: Listening ${ctx.lastSnapshot.listening}, Reading ${ctx.lastSnapshot.reading}, Speaking ${ctx.lastSnapshot.speaking}, Writing ${ctx.lastSnapshot.writing}.`);
+    parts.push(`Latest internal practice scores: ${Object.entries(ctx.lastSnapshot).map(([skill, score]) => `${skill} ${score ?? "not measured"}`).join(", ")}.`);
   }
 
   if (Object.keys(ctx.ieltsBands).length > 0) {
-    parts.push(`IELTS estimated bands: ${Object.entries(ctx.ieltsBands).map(([s, b]) => `${s} ${b ?? "?"}`).join(", ")}.`);
+    parts.push(`IELTS practice bands: ${Object.entries(ctx.ieltsBands).map(([s, b]) => `${s} ${b ?? "?"}`).join(", ")}.`);
   }
 
   if (ctx.insights.length > 0) {

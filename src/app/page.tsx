@@ -10,6 +10,7 @@ import { getDashboardStats, getTodayEvidence, getReturningToday } from "@/server
 import { projectTomorrow, readMemoryPressure } from "@/server/services/planner";
 import { buildSessionPlan } from "@/server/services/session-plan";
 import { getTodaysExpression } from "@/server/services/todays-expression";
+import { buildReadiness } from "@/server/services/readiness";
 import { learner } from "@/server/services/learner";
 import { T } from "@/components/i18n";
 import { ExpressionAudio } from "@/components/expression-audio";
@@ -50,7 +51,7 @@ export default async function HomePage() {
         db.select({ id: vocabT.id }).from(vocabT).where(eq(vocabT.userId, userId)).limit(1),
       ]).then((probes) => probes.some((rows) => rows.length > 0));
   const [stats, evidence, returning, expr, isBeginner] = await Promise.all([
-    getDashboardStats(L, cu.profile.ieltsOverall),
+    getDashboardStats(L),
     getTodayEvidence(userId),
     getReturningToday(userId),
     getTodaysExpression(L),
@@ -125,20 +126,17 @@ export default async function HomePage() {
       ? { en: `Learn & use ${plural(dueNow, "expression")}`, zh: `学习并使用 ${dueNow} 个表达` }
       : { en: "Read something new", zh: "读点新东西" };
 
-  // ONE why line — recent activity, not engine rationale
-  // V10: the planner's data-backed balance line leads; fall back to the
-  // generic returning-items line, then the weakest-link detail
+  const gap = cu.user.examProfile === "ielts" && cu.profile.targetBand !== null
+    ? (await buildReadiness(L, "ielts")).topGap
+    : null;
   const planWhy = plan.rationale?.planWhy;
-  const whyLine = planWhy
-    ? { en: planWhy.en, zh: planWhy.zh }
-    : returning.length > 0
-      ? {
-          en: "These need more practice based on your recent activity.",
-          zh: "根据你最近的学习情况，这些表达需要再练。",
-        }
-      : stats.weakestLink?.detail
-        ? { en: stats.weakestLink.detail, zh: stats.weakestLink.detail }
-        : null;
+  const whyLine = gap
+    ? { en: `Largest measured gap to your current target: ${gap.label.en}.`, zh: `当前个人目标下，最大已测差距：${gap.label.zh}。` }
+    : planWhy?.evidenceBased ? planWhy
+    : returning.length > 0 ? {
+      en: "These need more practice based on your recent activity.",
+      zh: "根据你最近的学习情况，这些表达需要再练。",
+    } : null;
 
   // today's quiet progress line — real counts only, hidden on a quiet day
   const progressBits: { en: string; zh: string }[] = [];

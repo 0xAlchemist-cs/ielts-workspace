@@ -1,32 +1,3 @@
-/* ── Step-07 regression: verified metrics vs proxy estimates ────────────────
- *
- * Old metric semantics (all PROXY, all presented as facts):
- *   transfer_rate = share of chunks with retrievalStrength >= 50
- *                  (strength is a state+hits composite — high strength is
- *                  NOT cross-context success)
- *   retention     = share of chunks with retrievalStrength >= 60
- *                  (same proxy; a chunk reaching the retention STATE has
- *                  never been verified across a real interval)
- *   estimateIeltsReadiness maps 0-100 scores linearly to a 4-8 band and
- *                  takeDailySnapshot averaged it into estimatedIelts even
- *                  with ZERO real production samples — a mock-only day
- *                  rendered a number that reads like a calibrated band.
- *
- * New contract:
- *   transfer is VERIFIED only by a cross-context production event
- *   (chunkEvents: speaking_use / ielts_use — written when a chunk is
- *   actually produced in speech/writing);
- *   retention is VERIFIED only by a successful retention check across a
- *   real interval (reviewHistory: mode=retention_check, correct);
- *   no verified evidence → score null ("developing"), never 0-as-failure
- *   and never a proxy value dressed as fact; estimatedIelts requires at
- *   least one real graded production sample and stays explicitly an
- *   estimate; historical snapshots are never rewritten.
- *
- * Runs on an ISOLATED database; production app.db only opened READ-ONLY.
- *
- * Run: npx tsx scripts/verify-metric-semantics.ts   */
-
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -152,7 +123,7 @@ async function main() {
   check("M3: mock-only production samples → snapshot.estimatedIelts null",
     s3.estimatedIelts == null, `got ${s3.estimatedIelts}`);
 
-  /* ── M4 · one real graded sample → estimate present ── */
+
   const [u4] = await db.insert(users).values({ name: "__metrics_real__" }).returning({ id: users.id });
   await db.insert(learningProfiles).values({ userId: u4.id });
   await db.insert(speakingAttempts).values({
@@ -161,8 +132,8 @@ async function main() {
     usedChunkIds: [], round: 1,
   });
   const s4 = await takeDailySnapshot(u4.id);
-  check("M4: a real graded sample yields an estimate (explicitly an estimate)",
-    typeof s4.estimatedIelts === "number" && s4.estimatedIelts > 0, `got ${s4.estimatedIelts}`);
+  check("M4: one fluency grade does not score the entire skill or the exam",
+    s4.speaking === null && s4.overall === null && s4.estimatedIelts === null);
 
   /* ── M5 · historical snapshots are never rewritten ── */
   const oldDate = "2020-01-0";

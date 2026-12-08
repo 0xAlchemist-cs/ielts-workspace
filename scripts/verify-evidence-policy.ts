@@ -1,22 +1,3 @@
-/* ── Step-06 regression: one evidence policy for every band consumer ────────
- *
- * The mock gate (feedback.isMock) was implemented INLINE and INCONSISTENTLY:
- * readiness.ts bandOf checks it, learning-profile.ts isMockAttempt checks
- * it — but progress.ts getDashboardStats reads speaking bands from
- * ieltsScores alone (no feedback column selected, so the gate cannot even
- * run) and looks for an `overall` key that the persisters never write
- * (the band lives at feedback.overallEstimate; readiness reads exactly
- * that). Consequences: a mock attempt's heuristic pseudo-band could leak
- * into the dashboard, and REAL bands never show (wrong key).
- *
- * Fix: src/lib/evidence.ts — the single policy (source × quality ×
- * usableFor). All band consumers resolve through it. Old rows without an
- * isMock stamp stay trusted (never fabricated as verified, never demoted).
- *
- * Runs on an ISOLATED database; production app.db only opened READ-ONLY.
- *
- * Run: npx tsx scripts/verify-evidence-policy.ts   */
-
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -66,8 +47,7 @@ function check(name: string, ok: boolean, detail = "") {
 
 async function main() {
   const { db } = await import("../src/db");
-  const { users, learningProfiles, speakingAttempts } = await import("../src/db/schema");
-  const { eq } = await import("drizzle-orm");
+  const { users, learningProfiles, speakingAttempts, writingAttempts, ieltsTasks } = await import("../src/db/schema");
 
   const [u] = await db.insert(users).values({ name: "__evidence__" }).returning({ id: users.id });
   const uid = u.id;
@@ -89,7 +69,7 @@ async function main() {
 
   /* ── E2 · every band consumer agrees (conflict-of-sources red test) ── */
   const { getDashboardStats } = await import("../src/server/services/progress");
-  const stats = await getDashboardStats(uid, null);
+  const stats = await getDashboardStats(uid);
   check("E2: dashboard speakingBands show the REAL band (7.0)",
     Array.isArray(stats.speakingBands) && stats.speakingBands.includes(7),
     `bands=${JSON.stringify(stats.speakingBands)}`);
@@ -109,37 +89,77 @@ async function main() {
   check("E2: readiness evidence counts the real band row once (not the mock)",
     (speak?.devExplanation.evidence ?? []).some((e) => e.includes("1")), JSON.stringify(speak?.devExplanation.evidence));
 
-  /* ── E1 · the shared policy exists and classifies the matrix ── */
-  let evidence: typeof import("../src/lib/evidence") | null = null;
-  try {
-    evidence = await import("../src/lib/evidence");
-  } catch {
-    evidence = null;
-  }
-  check("E1: policy module exports the gate", evidence != null && typeof evidence.isMockFeedback === "function");
-  if (evidence) {
-    check("E1: isMock=true → mock", evidence.isMockFeedback({ isMock: true }) === true);
-    check("E1: isMock=false → trusted live row", evidence.isMockFeedback({ isMock: false }) === false);
-    check("E1: legacy row (no stamp) → trusted, never fabricated",
-      evidence.isMockFeedback({ overallEstimate: 6 }) === false && evidence.isMockFeedback(null) === false);
-    check("E1: band resolver reads feedback.overallEstimate first",
-      evidence.attemptBandEvidence({ feedback: { overallEstimate: 7 }, scores: {} }) === 7);
-    check("E1: band resolver falls back to legacy ieltsScores.overallEstimate",
-      evidence.attemptBandEvidence({ feedback: null, scores: { overallEstimate: 6 } }) === 6);
-    check("E1: band resolver drops mock pseudo-bands",
-      evidence.attemptBandEvidence({ feedback: { overallEstimate: 5.5, isMock: true }, scores: {} }) == null);
-  }
+  const { attemptBandEvidence, practiceEvidence } = await import("../src/lib/evidence");
+  const { buildGoalPlan } = await import("../src/server/services/goal-plan");
+  const { buildProgressCharts } = await import("../src/server/services/progress-charts");
+  const { learner } = await import("../src/server/services/learner");
+  const { setTargetBand } = await import("../src/server/services/readiness");
+  const { computeMissionDecision } = await import("../src/server/services/priority-engine");
+  check("legacy overall grade is accepted", attemptBandEvidence({ feedback: null, scores: { overallEstimate: 6 } }) === 6);
+  check("out-of-range, fractional, zero and non-number bands are not usable", [10, 6.2, 0, 0.5, "7"].every((v) =>
+    attemptBandEvidence({ feedback: { overallEstimate: v }, scores: {} }) === undefined));
+  check("a usable feedback band takes precedence over the legacy field",
+    attemptBandEvidence({ feedback: { overallEstimate: 7 }, scores: { overallEstimate: 6 } }) === 7);
 
-  /* ── E3 · policy gates say the same thing for the same row shape ── */
-  const mockRow = { feedback: { isMock: true, overallEstimate: 5.5 }, scores: { overallEstimate: 5.5 } };
-  const realRow = { feedback: { isMock: false, overallEstimate: 7 }, scores: { overallEstimate: 7 } };
-  const readinessGate = (r: typeof mockRow) => r.feedback.isMock !== true && typeof r.feedback.overallEstimate === "number";
-  check("E3: readiness-internal gate accepts the real row", readinessGate(realRow) === true);
-  check("E3: readiness-internal gate rejects the mock row", readinessGate(mockRow) === false);
-  if (evidence) {
-    check("E3: policy gate accepts the real row", evidence.attemptBandEvidence(realRow) != null);
-    check("E3: policy gate rejects the mock row", evidence.attemptBandEvidence(mockRow) == null);
+  check("imported full-test practice retains its band; passage projection still retains raw accuracy",
+    practiceEvidence({ responses: { taskSkill: "reading", source: "ieltscb", external: { bandBasis: "Practice Reading Estimate — full 40-question test" } }, score: 70, band: 6.5 })?.band === 6.5 &&
+    practiceEvidence({ responses: { taskSkill: "reading", source: "ieltscb", external: { bandBasis: "passage practice reference" } }, score: 0, band: 2 })?.accuracy === 0 &&
+    practiceEvidence({ responses: { taskSkill: "reading", source: "ieltscb", external: { bandBasis: "passage practice reference" } }, score: 0, band: 2 })?.band === undefined);
+
+  const [fresh] = await db.insert(users).values({ name: "__evidence_fresh__" }).returning({ id: users.id });
+  await db.insert(learningProfiles).values({ userId: fresh.id, ieltsOverall: 8 });
+  const empty = await computeFullProfile(fresh.id);
+  check("no samples do not produce retrieval accuracy or a weakest skill", empty.overall.every((d) => d.score === null) && empty.weakestLink === null);
+  for (let i = 0; i < 3; i++) {
+    await db.insert(writingAttempts).values({
+      userId: fresh.id, taskType: "task2", prompt: "p", text: "sample",
+      feedback: { overallEstimate: 5, isMock: false }, ieltsScores: { coherence: 6, lexical: 10 },
+    });
   }
+  const { evaluateAttempt } = await import("../src/server/services/ielts-engine");
+  const questions = Array.from({ length: 5 }, () => ({ question: "Synthetic item", answer: "yes", subSkill: "detail" }));
+  const [reading, listening] = await db.insert(ieltsTasks).values([
+    { taskType: "reading_passage", skill: "reading", prompt: "p", topic: "synthetic", questions },
+    { taskType: "listening_section", skill: "listening", prompt: "p", topic: "synthetic", questions },
+  ]).returning({ id: ieltsTasks.id });
+  const attempt = { userId: fresh.id, mode: "learning" as const, durationMinutes: 5 };
+  const notGraded = await evaluateAttempt({ ...attempt, taskId: reading.id, responses: {} });
+  const allWrong = await evaluateAttempt({ ...attempt, taskId: reading.id, responses: { "0": "no" } });
+  await evaluateAttempt({ ...attempt, taskId: listening.id, responses: { "0": "yes", "1": "yes" } });
+  check("blank practice is recorded but not measured; a wrong answer can produce a valid zero",
+    notGraded.attemptId !== allWrong.attemptId && notGraded.score === null && allWrong.score === 0 && allWrong.band === null);
+  const partial = await computeFullProfile(fresh.id);
+  check("coherence has its own 3 grades; invalid or absent writing subscores remain unknown",
+    partial.writing.find((d) => d.key === "coherence")?.score === 67 && partial.writing.filter((d) => d.score !== null).length === 1);
+  check("a real 0 is ranked before 40 and is not confused with no reading evidence",
+    partial.reading[0].score === 0 && partial.listening[0].score === 40 && partial.weakestLink?.skill === "reading" && empty.reading[0].score === null);
+  const withoutTarget = await buildReadiness(fresh.id, "ielts");
+  check("self-reported band is not a personal target; measured writing still has a band",
+    withoutTarget.targetBand === null && withoutTarget.topGap === null && withoutTarget.skills.some((s) => s.skill === "writing" && s.state === "measured" && s.meanBand === 5));
+  check("raw objective accuracy is not converted to a readiness/chart band",
+    withoutTarget.skills.find((s) => s.skill === "reading")?.meanBand === null &&
+    (await buildProgressCharts(fresh.id, "ielts")).trend?.find((s) => s.skill === "reading")?.points.length === 0);
+  check("goal plan with no personal target has no gap, ranking or prescribed minutes",
+    (await buildGoalPlan(fresh.id, "ielts")).skills.every((s) => s.gap === null && s.rank === null && s.minutes === null));
+  for (const target of [7, 5, null]) {
+    await setTargetBand(fresh.id, target);
+    const [readiness, plan, charts] = await Promise.all([buildReadiness(fresh.id, "ielts"), buildGoalPlan(fresh.id, "ielts"), buildProgressCharts(fresh.id, "ielts")]);
+    check(`target ${target} is consistent across readiness, plan and charts`,
+      readiness.targetBand === target && plan.targetBand === target && charts.trend?.every((s) => s.targetBand === target) === true &&
+      readiness.topGap?.skill === (target === 7 ? "writing" : undefined) &&
+      plan.skills.find((s) => s.skill === "writing")?.gap === (target === null ? null : target - 5));
+  }
+  await setTargetBand(fresh.id, 7);
+  const cet = await buildReadiness(fresh.id, "cet4");
+  check("CET neither reads the IELTS target nor creates an IELTS gap", cet.targetBand === null && cet.topGap === null);
+  const decision = await computeMissionDecision(fresh.id);
+  check("priority consumes the same real zero", decision.rationale.primaryFocus.score === 0 && decision.rationale.primaryFocus.skill === "reading");
+
+  const fault = new Error("injected evidence query failure");
+  const broken = { ...learner(fresh.id), latestPractice: async () => { throw fault; } };
+  const failed = await Promise.allSettled([getDashboardStats(broken), buildReadiness(broken, "ielts"), computeMissionDecision(broken)]);
+  check("query failure propagates, rather than producing unknown or no gap",
+    failed.every((r) => r.status === "rejected" && r.reason === fault));
 
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail > 0) {
