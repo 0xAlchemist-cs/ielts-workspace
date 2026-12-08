@@ -1,6 +1,7 @@
-import { and, desc, eq, lte, sql, gte } from "drizzle-orm";
+import { and, eq, isNull, sql, gte, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { retrievalItems, reviewHistory, chunks, errors, vocabularies, wrongPracticeLog } from "@/db/schema";
+import type { Chunk, ErrorRow, RetrievalItem, Vocabulary } from "@/db/schema";
 import { holisticStrength } from "@/lib/retrieval-engine";
 import { CHUNK_DETECT } from "@/lib/chunk-detect";
 import { recordEvent } from "@/server/services/progress";
@@ -10,9 +11,9 @@ import { gradeRetrieval } from "@/lib/grading";
 import type { GradeTarget } from "@/lib/grading";
 import type { ReviewMode, ModuleContext, ItemLearningState } from "@/lib/types";
 import { advanceState, decideFormat, formatForServedMode } from "@/lib/retrieval-engine";
-import { addError } from "@/server/services/bank";
+import { advanceErrorStatus } from "@/server/services/learning-profile";
+import { asLearner, type LearnerRef } from "@/server/services/learner";
 import { recordServedReview, consumeServedReview, peekServedReview as peekServedMode } from "@/server/services/served-review";
-import type { ErrorCategory } from "@/lib/types";
 
 const DAY = 86_400_000;
 
@@ -177,14 +178,24 @@ export function antiPatternMode(itemType: string, attemptCount: number, baseMode
 
 /** ── Generate the full review queue ─────────────────────────────────────── */
 export async function generateReviewQueue(
-  userId: number,
+  ref: LearnerRef,
   limit: number,
   filter?: "all" | "errors" | "retention",
 ): Promise<ReviewQueueEntry[]> {
+  const L = asLearner(ref);
+  const userId = L.userId;
   const now = Date.now();
 
-  // Fetch all items
-  const items = await db.select().from(retrievalItems).where(eq(retrievalItems.userId, userId));
+  const items = await L.items();
+
+  // Revenge practice (the error bank's link, "practice these N mistakes") is
+  // for OPEN mistakes only. A resolved error still returns on its SM-2
+  // schedule in the general queue — a wrong answer there reopens it — but it
+  // is not what the learner clicked for.
+  const resolvedErrorIds = new Set<number>();
+  if (filter === "errors") {
+    for (const e of await L.errors()) if (e.status === "resolved") resolvedErrorIds.add(e.id);
+  }
 
   // V15.2: wrong→practice failures in the last 3 days tag their error items
   // with a wrong_practice reason — a SOURCE, never a second queue (SM-2 already
@@ -227,7 +238,7 @@ export async function generateReviewQueue(
     let reasonDetail = "";
 
     if (filter === "retention" && !retentionDue) continue;
-    if (filter === "errors" && item.itemType !== "error") continue;
+    if (filter === "errors" && (item.itemType !== "error" || resolvedErrorIds.has(item.itemId))) continue;
 
     // V15.2: collect EVERY signal — one item, many reasons. The first match
     // below stays the primary category for display compatibility.
@@ -283,18 +294,58 @@ export async function generateReviewQueue(
     entries.push({ item, priority, category, reasonDetail, mode, reasons });
   }
 
-  // Sort by priority (descending)
-  entries.sort((a, b) => b.priority - a.priority);
+  // Sort by priority (descending); ties keep the earliest-due-first item
+  // order — spelled out, so no index can reshuffle a decision
+  entries.sort((a, b) => b.priority - a.priority || a.item.dueAt - b.item.dueAt || a.item.id - b.item.id);
   // buildEntry drops items whose source row was deleted (historical orphans
   // can dominate the top of the priority order) — over-fetch and fill so the
   // learner always gets their real quota of reviews (V10 P25)
   const top = entries.slice(0, limit * 3);
 
+  // One read per source table. The old per-entry lookup cost up to three
+  // queries per item — a 12-item queue ran 30+ statements for entities alone.
+  const idsOf = (type: RetrievalItem["itemType"]) =>
+    [...new Set(top.filter((e) => e.item.itemType === type).map((e) => e.item.itemId))];
+  const [chunkRows, vocabRows, errorRows] = await Promise.all([
+    rowsById((ids) => db.select().from(chunks).where(inArray(chunks.id, ids)), idsOf("chunk")),
+    rowsById((ids) => db.select().from(vocabularies).where(inArray(vocabularies.id, ids)), idsOf("vocab")),
+    rowsById((ids) => db.select().from(errors).where(inArray(errors.id, ids)), idsOf("error")),
+  ]);
+  const chunkById = new Map(chunkRows.map((c) => [c.id, c]));
+  const vocabById = new Map(vocabRows.map((v) => [v.id, v]));
+  const errorById = new Map(errorRows.map((e) => [e.id, e]));
+
+  // recognition-mode distractors: one random draw per queue (two small
+  // queries) instead of up to two per vocab item
+  let pools: Promise<{ mine: string[]; corpus: string[] }> | null = null;
+  const distractorPools = () => (pools ??= (async () => {
+    const mine = (await db.select({ h: vocabularies.headword }).from(vocabularies)
+      .where(eq(vocabularies.userId, userId)).orderBy(sql`random()`).limit(12)).map((r) => r.h);
+    const corpus = mine.length >= 12 ? [] : (await db.select({ h: vocabularies.headword }).from(vocabularies)
+      .where(isNull(vocabularies.userId)).orderBy(sql`random()`).limit(12)).map((r) => r.h);
+    return { mine, corpus };
+  })());
+
   // Build queue entries with prompts
   const queue: ReviewQueueEntry[] = [];
   for (const e of top) {
     if (queue.length >= limit) break;
-    const qi = await buildEntry(e.item, e.mode, e.category, e.priority, e.reasonDetail, e.reasons);
+    let distractors: string[] = [];
+    const vocab = vocabById.get(e.item.itemId);
+    if (vocab && e.mode === "recognition" && e.item.successCount + e.item.failCount < 2) {
+      // own-learner words first, corpus fill second — the learner's own
+      // vocabulary makes the harder, more useful distractors
+      const p = await distractorPools();
+      const mine = p.mine.filter((h) => h !== vocab.headword).slice(0, 3);
+      distractors = mine.length >= 3 ? mine
+        : [...mine, ...p.corpus.filter((h) => h !== vocab.headword).slice(0, 3 - mine.length)];
+    }
+    const qi = buildEntry(e.item, e.mode, e.category, e.priority, e.reasonDetail, e.reasons, {
+      chunk: chunkById.get(e.item.itemId),
+      vocab,
+      error: errorById.get(e.item.itemId),
+      distractors,
+    });
     if (qi) {
       // the served format is a credential: /api/review/answer will only
       // accept a submission matching it (step-02 integrity contract)
@@ -305,18 +356,33 @@ export async function generateReviewQueue(
   return queue;
 }
 
-async function buildEntry(
-  item: typeof retrievalItems.$inferSelect,
+/** `load` in batches, so a long id list never exceeds SQLite's bound-parameter limit. */
+async function rowsById<T>(load: (ids: number[]) => Promise<T[]>, ids: number[]): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += 500) out.push(...(await load(ids.slice(i, i + 500))));
+  return out;
+}
+
+interface EntrySource {
+  chunk?: Chunk;
+  vocab?: Vocabulary;
+  error?: ErrorRow;
+  /** candidate wrong answers for a recognition card, own words first */
+  distractors: string[];
+}
+
+function buildEntry(
+  item: RetrievalItem,
   mode: ReviewMode,
   category: ReviewQueueEntry["category"],
   priority: number,
   reasonDetail: string,
   reasons: string[],
-): Promise<ReviewQueueEntry | null> {
+  src: EntrySource,
+): ReviewQueueEntry | null {
+  const c = src.chunk;
   if (item.itemType === "chunk") {
-    const rows = await db.select().from(chunks).where(eq(chunks.id, item.itemId)).limit(1);
-    if (!rows.length) return null;
-    const c = rows[0];
+    if (!c) return null;
     const model = c.examples[0];
     let clozePrompt: string | undefined;
     if (model && CHUNK_DETECT[c.text]?.test(model)) {
@@ -332,25 +398,14 @@ async function buildEntry(
       ...(clozePrompt && (mode === "cloze" || mode === "context_transfer") ? { clozePrompt, clozeAudio: model } : {}),
     };
   }
+  const v = src.vocab;
   if (item.itemType === "vocab") {
-    const rows = await db.select().from(vocabularies).where(eq(vocabularies.id, item.itemId)).limit(1);
-    if (!rows.length) return null;
-    const v = rows[0];
+    if (!v) return null;
     const reviews = item.successCount + item.failCount;
     if (reviews < 2 && mode === "recognition") {
-      let distractors = await db
-        .select({ h: vocabularies.headword }).from(vocabularies)
-        .where(and(eq(vocabularies.userId, item.userId), sql`${vocabularies.headword} != ${v.headword}`))
-        .orderBy(sql`random()`).limit(3);
-      if (distractors.length < 3) {
-        const corpus = await db
-          .select({ h: vocabularies.headword }).from(vocabularies)
-          .where(sql`${vocabularies.userId} IS NULL AND ${vocabularies.headword} != ${v.headword}`)
-          .orderBy(sql`random()`).limit(3 - distractors.length);
-        distractors = [...distractors, ...corpus];
-      }
+      const distractors = src.distractors;
       if (distractors.length >= 2) {
-        const options = [v.headword, ...distractors.map((d) => d.h)];
+        const options = [v.headword, ...distractors];
         for (let i = options.length - 1; i > 0; i--) {
           const j = (item.id * 7 + i * 13) % (i + 1);
           [options[i], options[j]] = [options[j], options[i]];
@@ -373,10 +428,9 @@ async function buildEntry(
       priority, category, reasonDetail, reasons,
     };
   }
+  const e = src.error;
   if (item.itemType === "error") {
-    const rows = await db.select().from(errors).where(eq(errors.id, item.itemId)).limit(1);
-    if (!rows.length) return null;
-    const e = rows[0];
+    if (!e) return null;
     // V16 hardening (beta pilot P1/P2): a stored wrong→correct pair with NO
     // shared anchor word is a legacy corrupt row — serving it asks the learner
     // to "fix decoration into essential infrastructure". Skip such items
@@ -424,6 +478,7 @@ export async function submitRetentionReview(
   mode: ReviewMode,
   response: string,
   context: ModuleContext = "review",
+  opts: { advanceError?: boolean } = {},
 ): Promise<{
   quality: 0 | 3 | 5;
   correct: boolean;
@@ -547,6 +602,16 @@ export async function submitRetentionReview(
     userResponse: response, correct: grade.correct ? 1 : 0, quality: grade.quality,
   });
 
+  // Error lifecycle. This is the path an error item is actually answered on,
+  // so it is where a mistake moves active → improving → stable → resolved and
+  // where a miss sends it back. The ladder was wired only to the legacy
+  // submitReview() (exercised by suites alone), so in production no error
+  // ever left "active". Wrong→practice sessions opt out: their contract is
+  // that the original error row is never modified.
+  if (item.itemType === "error" && opts.advanceError !== false) {
+    await advanceErrorStatus(userId, item.itemId, grade.quality);
+  }
+
   // A submission matching the served credential consumes it — the same card
   // cannot be replayed as a privileged mode a second time. (A plain
   // production submission, e.g. from a lab embed, leaves a differing
@@ -568,23 +633,22 @@ export async function submitRetentionReview(
 }
 
 /** ── Review Balance: new learning vs review ratio ───────────────────────── */
-export async function getReviewBalance(userId: number): Promise<{
+export async function getReviewBalance(ref: LearnerRef): Promise<{
   reviewRatio: number; // 0-1, how much of today's mission should be review
   overdueCount: number;
   atRiskCount: number;
   retentionDueCount: number;
   recommendation: string;
 }> {
-  const items = await db.select().from(retrievalItems).where(eq(retrievalItems.userId, userId));
+  const L = asLearner(ref);
+  const items = await L.items();
   const now = Date.now();
 
   let overdue = 0;
   let atRisk = 0;
   let retentionDue = 0;
-  let totalTracked = 0;
 
   for (const item of items) {
-    totalTracked++;
     const isOverdue = item.dueAt <= now;
     const forgetting = item.forgettingDetected === 1;
     const retDue = nextRetentionCheckDue(item) !== null && nextRetentionCheckDue(item)! <= now;

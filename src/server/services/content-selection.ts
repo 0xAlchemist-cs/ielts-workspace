@@ -1,16 +1,12 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { getActiveExam } from "@/server/current-user";
-import {
-  chunks as chunksT,
-  contentHistory,
-  contents,
-  errors as errorsT,
-  learningProfiles,
-  retrievalItems,
-} from "@/db/schema";
-import type { Content } from "@/db/schema";
+import { contents, contentHistory } from "@/db/schema";
+import type { Content, RetrievalItem } from "@/db/schema";
+import { asLearner, type LearnerRef } from "@/server/services/learner";
+import { occurrenceCounter } from "@/lib/multi-match";
+import { bodyStats, type BodyStats } from "@/lib/body-stats";
 
 /* ── Content Selection / Rotation / Fallback Engine ──────────────────────────
  * One question it answers: "what should this learner open next?" for any
@@ -41,7 +37,8 @@ export interface SelectedContent {
 }
 
 export interface SelectionInput {
-  userId: number;
+  /** a userId, or the Learner the caller already opened for this pass */
+  userId: LearnerRef;
   skill: SelectionSkill;
   /** Defaults to the user's profile CEFR. */
   cefr?: string;
@@ -57,9 +54,7 @@ const CEFR_LEVEL: Record<string, number> = { A1: 1, A2: 2, B1: 3, B2: 4, C1: 5, 
 
 /** Real English prose only — CJK appendices and stubs can't anchor a session. */
 export function isReadableContent(c: Content): boolean {
-  if (c.body.length < 800) return false;
-  const latin = (c.body.match(/[A-Za-z]/g)?.length ?? 0) / c.body.length;
-  return latin >= 0.6;
+  return c.body.length >= 800 && bodyStats(c.body).latinShare >= 0.6;
 }
 
 /** Stable body hash for import dedup — normalize before hashing so whitespace
@@ -133,38 +128,29 @@ export async function markContentCompleted(userId: number, contentId: number): P
  * Then cooldown penalties: used <24h ago −0.25; heavily used recently −0.15.
  */
 export async function selectNextContent(input: SelectionInput): Promise<SelectedContent | null> {
-  const { userId, skill } = input;
+  const { skill } = input;
+  const L = asLearner(input.userId);
 
   // exam-profile pool: the mission never crosses corpus namespaces (V8)
   const exam = await getActiveExam();
-  const pool = (await db.select().from(contents).where(eq(contents.type, skill)))
-    .filter((c) => c.examProfile === exam)
-    .filter(isReadableContent)
+  const loaded = await db.select().from(contents).where(and(eq(contents.type, skill), eq(contents.examProfile, exam)));
+  const shapeOf = new Map<number, BodyStats>();
+  const readable: Content[] = [];
+  for (const c of loaded) {
+    const s = bodyStats(c.body);
+    shapeOf.set(c.id, s);
+    if (c.body.length >= 800 && s.latinShare >= 0.6) readable.push(c);
+  }
+  const pool = readable
     .filter((c) => (input.restrictToIds ? input.restrictToIds.includes(c.id) : true))
     .filter((c) => !input.excludeContentIds?.includes(c.id));
   // Genuinely empty pool → caller must render an empty state, never a blank page.
   if (pool.length === 0) return null;
 
-  let cefr = input.cefr;
-  if (!cefr) {
-    const [p] = await db
-      .select({ cefr: learningProfiles.cefr })
-      .from(learningProfiles)
-      .where(eq(learningProfiles.userId, userId))
-      .limit(1);
-    cefr = p?.cefr ?? "B2";
-  }
-  const myLevel = CEFR_LEVEL[cefr] ?? 4;
+  const myLevel = CEFR_LEVEL[input.cefr || (await L.profile())?.cefr || "B2"] ?? 4;
 
-  const historyRows = await db
-    .select()
-    .from(contentHistory)
-    .where(
-      and(
-        eq(contentHistory.userId, userId),
-        inArray(contentHistory.contentId, pool.map((c) => c.id)),
-      ),
-    );
+  const poolIds = new Set(pool.map((c) => c.id));
+  const historyRows = (await L.contentHistory()).filter((h) => poolIds.has(h.contentId));
   const history = new Map(historyRows.map((h) => [h.contentId, h]));
   const recent = [...historyRows].sort((a, b) => b.lastUsedAt - a.lastUsedAt).map((h) => h.contentId);
 
@@ -174,18 +160,14 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
   //     corrections occur IN THIS TEXT, so reading it reinforces them in a
   //     fresh context. Either signal can carry the factor; neither alone is
   //     required.
-  const chunkRows = await db
-    .select({ id: chunksT.id, sourceContentId: chunksT.sourceContentId, text: chunksT.text })
-    .from(chunksT)
-    .where(eq(chunksT.userId, userId));
-  const itemStates = await db
-    .select({ itemId: retrievalItems.itemId, learningState: retrievalItems.learningState })
-    .from(retrievalItems)
-    .where(and(eq(retrievalItems.userId, userId), eq(retrievalItems.itemType, "chunk")));
-  const stateByChunk = new Map(itemStates.map((s) => [s.itemId, s.learningState]));
+  const [allChunks, allItems, allErrors] = await Promise.all([L.chunks(), L.items(), L.errors()]);
+  const stateByChunk = new Map<number, RetrievalItem["learningState"]>();
+  for (const it of allItems) {
+    if (it.itemType === "chunk") stateByChunk.set(it.itemId, it.learningState);
+  }
   const weakByContent = new Map<number, number>();
   const weakNeedTexts: string[] = [];
-  for (const ch of chunkRows) {
+  for (const ch of allChunks) {
     const st = stateByChunk.get(ch.id)?.state;
     const midLadder = st && st !== "exposure" && st !== "understanding" && st !== "retention";
     if (!midLadder) continue;
@@ -194,18 +176,22 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
     }
     if (ch.text.length >= 4) weakNeedTexts.push(ch.text);
   }
-  const activeErrors = await db
-    .select({ correctForm: errorsT.correctForm })
-    .from(errorsT)
-    .where(and(eq(errorsT.userId, userId), eq(errorsT.status, "active")));
-  for (const e of activeErrors) {
+  // "live" = not resolved: an error that is improving still deserves reinforcement
+  for (const e of allErrors) {
+    if (e.status === "resolved") continue;
     const form = e.correctForm.trim();
     if (form.length >= 4) weakNeedTexts.push(form); // short forms ("at") would match everywhere
   }
-  const needHits = (body: string): number => {
-    const lower = body.toLowerCase();
-    return weakNeedTexts.reduce((n, t) => (lower.includes(t.toLowerCase()) ? n + 1 : n), 0);
-  };
+  // One pass per article instead of a scan per expression. Patterns are
+  // lowercased once and carry multiplicity, so two needs sharing a spelling
+  // both count — exactly what the includes() loop reported.
+  const needWeight = new Map<string, number>();
+  for (const t of weakNeedTexts) {
+    const key = t.toLowerCase();
+    needWeight.set(key, (needWeight.get(key) ?? 0) + 1);
+  }
+  const countNeeds = occurrenceCounter([...needWeight.keys()], { weights: [...needWeight.values()] });
+  const needHits = (body: string): number => (needWeight.size ? countNeeds(body.toLowerCase()) : 0);
 
   // Anti-repeat with graduated relaxation: exclude last-3 → last-2 → last-1 →
   // allow repeat. A single-content pool re-uses that content (never null).
@@ -223,7 +209,21 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
 
   const lastUsed = (id: number) => history.get(id)?.lastUsedAt ?? -1; // never-used = oldest
   const now = Date.now();
-  const scoreOf = (c: Content): number => {
+
+  // V13.2 topic diversity: ≥2 same-topic uses in the last 7 days → gentle
+  // fatigue penalty — but a strong learning-need (all 10% itemValue) earns
+  // its reinforcement and the penalty is waived (spec: diversity applies
+  // "where learning value is comparable"). Counted once per topic: the old
+  // per-candidate lookup rescanned the history for every candidate (H × C²).
+  const topicById = new Map(candidates.map((c) => [c.id, c.topic]));
+  const recentTopicUses = new Map<string, number>();
+  for (const r of historyRows) {
+    if (now - r.lastUsedAt >= 7 * 86_400_000) continue;
+    const topic = topicById.get(r.contentId);
+    if (topic !== undefined) recentTopicUses.set(topic, (recentTopicUses.get(topic) ?? 0) + 1);
+  }
+
+  const scoreOf = (c: Content, hits: number): number => {
     const skillMatch = 1;
     const d = Math.abs((CEFR_LEVEL[c.cefr] ?? 4) - myLevel);
     const cefrMatch = d === 0 ? 1 : d === 1 ? 0.6 : d === 2 ? 0.25 : 0.1;
@@ -231,7 +231,6 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
     const times = history.get(c.id)?.timesUsed ?? 0;
     const novelty = times === 0 ? 1 : times === 1 ? 0.5 : 0.15;
     // provenance (weakByContent) OR in-text need-overlap — either reinforces
-    const hits = needHits(c.body);
     const itemValue = Math.min(1, Math.max((weakByContent.get(c.id) ?? 0) / 5, hits / 3));
     const missionRel = input.topics?.includes(c.topic) ? 1 : 0.3;
     let score =
@@ -241,24 +240,19 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
       if (now - h.lastUsedAt < 86_400_000) score -= 0.25; // < 1 day → cooldown
       if (h.timesUsed >= 3 && now - h.lastUsedAt < 3 * 86_400_000) score -= 0.15;
     }
-    // V13.2 topic diversity: ≥2 same-topic uses in the last 7 days → gentle
-    // fatigue penalty — but a strong learning-need (all 10% itemValue) earns
-    // its reinforcement and the penalty is waived (spec: diversity applies
-    // "where learning value is comparable")
-    const topicUses = historyRows.filter(
-      (r) => now - r.lastUsedAt < 7 * 86_400_000 && candidates.find((cc) => cc.id === r.contentId)?.topic === c.topic,
-    ).length;
-    if (topicUses >= 2 && itemValue < 0.9) score -= 0.1;
+    if ((recentTopicUses.get(c.topic) ?? 0) >= 2 && itemValue < 0.9) score -= 0.1;
     // V13.2 quality gate: thin/fragmented content sits lower in the pool but
     // never blocked — manual access from the Library stays unrestricted
-    const bodyWords = c.body.split(/\s+/).length;
-    const sentenceCount = (c.body.match(/[.!?]\s/g) ?? c.body.match(/[.!?]$/g) ?? []).length;
-    if (bodyWords < 120 || sentenceCount < 5) score -= 0.15;
+    const shape = shapeOf.get(c.id)!;
+    if (shape.words < 120 || shape.sentences < 5) score -= 0.15;
     return score;
   };
 
   const ranked = candidates
-    .map((c) => ({ c, score: scoreOf(c) }))
+    .map((c) => {
+      const hits = needHits(c.body);
+      return { c, hits, score: scoreOf(c, hits) };
+    })
     .sort((a, b) => b.score - a.score || lastUsed(a.c.id) - lastUsed(b.c.id) || a.c.id - b.c.id);
   const pick = ranked[0];
 
@@ -271,7 +265,7 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
         ? "reviewable"
         : "completed"
       : "in_progress";
-  const pickHits = needHits(pick.c.body);
+  const pickHits = pick.hits;
   const reason = !h
     ? pickHits > 0
       ? `need overlap — ${pickHits} weak expression${pickHits > 1 ? "s" : ""}/error form${pickHits > 1 ? "s" : ""} occur in this text`

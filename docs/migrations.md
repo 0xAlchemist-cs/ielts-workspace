@@ -15,9 +15,15 @@ by pointing `drizzle-kit push --force` at a database that matters.
 ## Changing the schema (developer workflow)
 
 1. Edit `src/db/schema.ts`.
-2. `npx drizzle-kit generate` → review the generated SQL in `drizzle/`.
-   New migrations are normal (non-idempotent) increments — only the 0000
-   baseline is `IF NOT EXISTS`.
+2. `npx drizzle-kit generate` → review the generated SQL in `drizzle/`, and
+   make every created object idempotent (`IF NOT EXISTS` / `OR IGNORE`)
+   before committing. drizzle-kit emits plain `CREATE`; that is not enough
+   here, because CI's database is produced by `db:push` from the current
+   schema and therefore already contains whatever the new migration creates —
+   a plain `CREATE INDEX` aborts the forward-upgrade regression there.
+   Idempotent increments also let an interrupted run (DDL done, journal row
+   not yet written) finish on the next run instead of dying on "already
+   exists".
 3. Rehearse on a copy:
    ```bash
    cp data/app.db data/test-fixtures/rehearsal.db

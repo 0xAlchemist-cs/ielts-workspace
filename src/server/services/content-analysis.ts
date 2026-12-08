@@ -1,4 +1,4 @@
-import { tokenizeWords, contentTokens, splitSentences, wordTokens } from "@/lib/text";
+import { tokenizeWords, contentTokens, splitSentences } from "@/lib/text";
 import { CHUNK_DETECT } from "@/lib/chunk-detect";
 import { lookupWord, wordTiersFor } from "@/server/services/dictionary";
 import { escapeRe } from "@/server/services/retrieval";
@@ -142,7 +142,6 @@ export async function analyzeContent(text: string): Promise<ContentAnalysis> {
 
   for (const [chunkText, count] of chunkCounts) {
     const contextSentence = chunkContexts.get(chunkText) ?? "";
-    const lookup = await lookupWord(chunkText.split(" ")[0]);
     usefulChunks.push({
       type: "chunk",
       text: chunkText,
@@ -162,7 +161,7 @@ export async function analyzeContent(text: string): Promise<ContentAnalysis> {
   // ── Extract key vocabulary (top advanced words) ─────────────────────────
   const keyVocabulary: ExtractedItem[] = [];
   const advancedWords = Object.entries(tiers)
-    .filter(([word, tier]) => tier === "advanced" || tier === "rare")
+    .filter(([, tier]) => tier === "advanced" || tier === "rare")
     .slice(0, 15);
 
   for (const [word] of advancedWords) {

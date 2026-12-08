@@ -64,12 +64,21 @@ const rowCounts = (f: string) => {
   d.close();
   return out;
 };
-const integrityOk = (f: string) => {
+  const integrityOk = (f: string) => {
+    const d = new Database(f, { readonly: true });
+    const r = d.pragma("integrity_check") as Array<{ integrity_check: string }>;
+    d.close();
+    return r.length === 1 && r[0].integrity_check === "ok";
+  };
+const journalSize = (f: string) => {
   const d = new Database(f, { readonly: true });
-  const r = d.pragma("integrity_check") as Array<{ integrity_check: string }>;
+  const n = (d.prepare("SELECT count(*) n FROM __drizzle_migrations").get() as { n: number }).n;
   d.close();
-  return r.length === 1 && r[0].integrity_check === "ok";
+  return n;
 };
+/** Every migration shipped in drizzle/ — a fully migrated database holds
+ *  exactly one journal entry per file, however many there are. */
+const MIGRATION_FILES = fs.readdirSync(path.join(ROOT, "drizzle")).filter((f) => f.endsWith(".sql"));
 
 async function main() {
   // full self-clean: leftover snapshots from earlier runs would make M4
@@ -106,27 +115,36 @@ async function main() {
   check("M2: every table's row count unchanged (data untouched)", sameRows,
     Object.keys(before).filter((t) => before[t] !== after[t]).map((t) => `${t}:${before[t]}→${after[t]}`).join(",") || "all equal");
   check("M2: integrity ok after forward migration", integrityOk(existing));
-  check("M2: migration journal recorded", (() => {
+  check("M2: migration journal recorded", journalSize(existing) === MIGRATION_FILES.length,
+    `journal=${journalSize(existing)} files=${MIGRATION_FILES.length}`);
+
+  /* ── M7 · the forward migration delivers what the migrations declare —
+   * every index exists afterwards, and the adaptive IELTS task read
+   * (id + difficulty for one skill) is answered from its covering index
+   * instead of walking the 8 MB task bank ── */
+  {
+    const declared = MIGRATION_FILES.flatMap((f) =>
+      [...fs.readFileSync(path.join(ROOT, "drizzle", f), "utf8")
+        .matchAll(/CREATE (?:UNIQUE )?INDEX (?:IF NOT EXISTS )?`?([A-Za-z0-9_]+)`?/g)]
+        .map((m) => m[1]!));
     const d = new Database(existing, { readonly: true });
-    const n = (d.prepare("SELECT count(*) n FROM __drizzle_migrations").get() as { n: number }).n;
+    const present = new Set(
+      (d.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name),
+    );
+    const plan = (d.prepare("EXPLAIN QUERY PLAN SELECT id, difficulty FROM ielts_tasks WHERE skill = ?").all("speaking") as { detail: string }[])
+      .map((r) => r.detail).join(" | ");
     d.close();
-    return n === 1;
-  })());
+    const missing = declared.filter((name) => !present.has(name));
+    check("M7: every index the migrations declare exists after the forward migration",
+      declared.length > 0 && missing.length === 0, missing.join(",") || `${declared.length} indexes`);
+    check("M7: adaptive IELTS task read is covered by idx_ielts_tasks_skill_difficulty",
+      /USING COVERING INDEX idx_ielts_tasks_skill_difficulty/.test(plan), plan);
+  }
 
   /* ── M3 · idempotence: re-running is a no-op ── */
-  const journalBefore = (() => {
-    const d = new Database(existing, { readonly: true });
-    const n = (d.prepare("SELECT count(*) n FROM __drizzle_migrations").get() as { n: number }).n;
-    d.close();
-    return n;
-  })();
+  const journalBefore = journalSize(existing);
   runMigrate(existing);
-  const journalAfter = (() => {
-    const d = new Database(existing, { readonly: true });
-    const n = (d.prepare("SELECT count(*) n FROM __drizzle_migrations").get() as { n: number }).n;
-    d.close();
-    return n;
-  })();
+  const journalAfter = journalSize(existing);
   const rowsAfter2 = rowCounts(existing);
   check("M3: second run does not re-apply migrations (journal unchanged)",
     journalBefore === journalAfter, `${journalBefore}→${journalAfter}`);

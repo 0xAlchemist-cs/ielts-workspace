@@ -1,12 +1,15 @@
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
-import { chunks, contentHistory, contents, dailyMissions, errors, learningProfiles, retrievalItems, type DailyMission } from "@/db/schema";
+import { chunks, contents, dailyMissions, type DailyMission } from "@/db/schema";
 import { selectNextContent } from "@/server/services/content-selection";
 import { CHUNK_DETECT } from "@/lib/chunk-detect";
 import { cueCards, genericSpeakingPrompts, speakingPromptByChunk } from "@/lib/banks";
 import { todayKey } from "@/lib/text";
-import { retrievalIdsForChunks } from "@/server/services/retrieval";
 import { generateReviewQueue } from "@/server/services/retention";
+import { allocateBudget, readMemoryPressure } from "@/server/services/planner";
+import { computeMissionDecision } from "@/server/services/priority-engine";
+import { takeDailySnapshot } from "@/server/services/trajectory";
+import { learner, type Learner } from "@/server/services/learner";
 import type { MissionPlan, StepStatus } from "@/lib/types";
 
 export async function getTodayMission(userId: number): Promise<DailyMission | null> {
@@ -19,11 +22,11 @@ export async function getTodayMission(userId: number): Promise<DailyMission | nu
   return rows[0] ?? null;
 }
 
-async function pickContent(type: "reading" | "listening", userId: number, notId?: number) {
+async function pickContent(type: "reading" | "listening", L: Learner, notId?: number) {
   // All content choice flows through the selection engine — rotation,
   // cooldown, scoring and fallback live in one place. The full selection
   // (strength label + why-line) travels with the plan, not just the content.
-  return selectNextContent({ userId, skill: type, excludeContentIds: notId ? [notId] : undefined });
+  return selectNextContent({ userId: L, skill: type, excludeContentIds: notId ? [notId] : undefined });
 }
 
 /** Notice list: corpus chunks sourced from this content + any chunks whose
@@ -75,48 +78,16 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
   const existing = await getTodayMission(userId);
   if (existing) return existing;
 
+  // ONE read pass feeds every engine on this build — the profile, the items,
+  // the error bank and the history are each read once, not once per engine
+  // (see learner.ts). Building a mission writes nothing this pass caches.
+  const L = learner(userId);
+
   let lite = liteOverride;
-  if (lite === undefined) {
-    const [profile] = await db
-      .select({ minutes: learningProfiles.dailyMinutes })
-      .from(learningProfiles)
-      .where(eq(learningProfiles.userId, userId))
-      .limit(1);
-    lite = (profile?.minutes ?? 45) <= 20;
-  }
-
-  // ── Adaptive Priority Engine decides mission composition ────────────────
-  const { computeMissionDecision } = await import("@/server/services/priority-engine");
-  const decision = await computeMissionDecision(userId);
-
-  // ── V12.1: readiness gap biases the primary skill — the engine stays the
-  // single decision-maker; an evidence-backed exam gap outranks its default
-  // rotation when one exists ─────────────────────────────────────────────────
-  let primarySkill = decision.primarySkill;
-  let readinessNote: { en: string; zh: string } | null = null;
-  try {
-    const { buildReadiness } = await import("@/server/services/readiness");
-    const { getActiveExam } = await import("@/server/current-user");
-    const exam = await getActiveExam();
-    const readiness = await buildReadiness(userId, exam);
-    if (readiness.topGap) {
-      const gapSkill = readiness.topGap.skill as typeof primarySkill;
-      if (gapSkill !== primarySkill) {
-        primarySkill = gapSkill;
-        readinessNote = {
-          en: `Your ${readiness.topGap.label.en.toLowerCase()} is the biggest gap vs your target — today leans that way.`,
-          zh: `${readiness.topGap.label.zh}是你离目标最大的差距——今天向它倾斜。`,
-        };
-      }
-    }
-  } catch {
-    /* readiness is an enhancement — never block the mission */
-  }
+  if (lite === undefined) lite = ((await L.profile())?.dailyMinutes ?? 45) <= 20;
 
   // ── V10 planner: time budget + memory pressure shape the day's volume ────
-  const { allocateBudget } = await import("@/server/services/planner");
-  const { readMemoryPressure } = await import("@/server/services/planner");
-  const { pressure, dailyMinutes } = await readMemoryPressure(userId);
+  const { pressure, dailyMinutes } = await readMemoryPressure(L);
   const budget = allocateBudget(dailyMinutes, pressure);
   // rescue is a DEFAULT for hands-off days (step-09): an explicit manual
   // choice beats it — the user asked for a full plan, they get one (and the
@@ -133,19 +104,39 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
     }
   }
 
+  // ── The canonical review queue is built ONCE. A Today-page load used to
+  // build it three times (priority engine, mission batch, today's expression)
+  // over the same items. Twelve entries cover the priority engine's largest
+  // need (a deep day), so its slice is exactly the queue it used to build
+  // for itself. ────────────────────────────────────────────────────────────
+  const queueLimit = Math.max(12, lite ? 6 : Math.max(6, budget.reviewCount));
+  const canonicalBatch = await generateReviewQueue(L, queueLimit);
+
+  // ── Adaptive Priority Engine decides mission composition ────────────────
+  const [decision, gap] = await Promise.all([computeMissionDecision(L, canonicalBatch), topReadinessGap(L)]);
+
+  // ── V12.1: readiness gap biases the primary skill — the engine stays the
+  // single decision-maker; an evidence-backed exam gap outranks its default
+  // rotation when one exists ─────────────────────────────────────────────────
+  let primarySkill = decision.primarySkill;
+  let readinessNote: { en: string; zh: string } | null = null;
+  if (gap && gap.skill !== primarySkill) {
+    primarySkill = gap.skill as typeof primarySkill;
+    readinessNote = {
+      en: `Your ${gap.label.en.toLowerCase()} is the biggest gap vs your target — today leans that way.`,
+      zh: `${gap.label.zh}是你离目标最大的差距——今天向它倾斜。`,
+    };
+  }
+
   // Map engine's recommended length to our lite/full system
   const recommendedLength = decision.recommendedLength;
-  const actualLite = lite ?? recommendedLength === "quick";
 
   // ── Content selection: content-skill primaries drive their slot; production
   // primaries (writing/speaking/retrieval) take the lesser-practiced input ──
-  const inputCounts = await db
-    .select({ skill: contentHistory.skill, n: sql<number>`count(*)` })
-    .from(contentHistory)
-    .where(eq(contentHistory.userId, userId))
-    .groupBy(contentHistory.skill);
-  const readingSessions = Number(inputCounts.find((r) => r.skill === "reading")?.n ?? 0);
-  const listeningSessions = Number(inputCounts.find((r) => r.skill === "listening")?.n ?? 0);
+  const inputCounts: Record<string, number> = {};
+  for (const h of await L.contentHistory()) inputCounts[h.skill] = (inputCounts[h.skill] ?? 0) + 1;
+  const readingSessions = inputCounts.reading ?? 0;
+  const listeningSessions = inputCounts.listening ?? 0;
   const primaryType = pickPrimaryContentType(primarySkill, readingSessions, listeningSessions);
   const secondaryType = primaryType === "listening" ? "reading" : "listening";
   // and say it like it is: on a production-focus day the reading/listening
@@ -158,11 +149,11 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
         }
       : null;
 
-  const primarySel = await pickContent(primaryType, userId);
+  const primarySel = await pickContent(primaryType, L);
   // Secondary slot must differ from the primary pick when alternatives exist.
-  const secondarySel = actualLite
+  const secondarySel = lite
     ? null
-    : await pickContent(secondaryType, userId, primarySel?.content.id);
+    : await pickContent(secondaryType, L, primarySel?.content.id);
 
   // Assign: primary skill gets the primary content slot
   const isPrimaryListening = primaryType === "listening";
@@ -182,14 +173,14 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
           .map((r) => r.text),
       )
     : new Set<string>();
-  const deepIds = pickDeepChunkIds(noticeRows, engineTargetTexts, actualLite);
+  const deepIds = pickDeepChunkIds(noticeRows, engineTargetTexts, lite);
 
   // ── Retrieval: V15.2 + step-03 — the mission batch is a PREFIX of the
   // SAME canonical review queue as /review (one scheduling path: which
   // items, which order, which format); the planner's budget caps the batch
   // so a backlog never floods the day (V10 P6) ─────────────────────────────
-  const canonicalBatch = await generateReviewQueue(userId, actualLite ? 6 : Math.max(6, budget.reviewCount));
-  const retrievalItemIds = canonicalBatch.slice(0, budget.reviewCount).map((q) => q.retrievalItemId);
+  const retrievalItemIds = canonicalBatch.slice(0, lite ? 6 : Math.max(6, budget.reviewCount))
+    .slice(0, budget.reviewCount).map((q) => q.retrievalItemId);
 
   const firstChunk = noticeRows[0];
   const speakingPrompt = firstChunk
@@ -203,7 +194,7 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
     cueCards[0];
 
   const plan: MissionPlan = {
-    lite: actualLite,
+    lite,
     length: recommendedLength,
     rationale: {
       ...decision.rationale,
@@ -236,7 +227,7 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
     notice: { contentId: reading?.id ?? 0, chunkIds: noticeIds.slice(0, lite ? 5 : 8), savedCount: 0, status: "pending" },
     deep: { chunkIds: deepIds, status: lite ? "skipped" : "pending" },
     retrieval: {
-      itemIds: [...new Set(retrievalItemIds)].slice(0, actualLite ? 6 : 12),
+      itemIds: [...new Set(retrievalItemIds)].slice(0, lite ? 6 : 12),
       doneCount: 0,
       status: "pending",
     },
@@ -253,9 +244,29 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
     .values({ userId, date: todayKey(), plan, status: "pending" })
     .onConflictDoNothing()
     .returning();
-  if (mission) return mission;
-  const again = await getTodayMission(userId);
-  return again!;
+  if (!mission) return (await getTodayMission(userId))!;
+
+  // Today's trajectory snapshot. Building the mission is the one thing every
+  // active day has in common, so the trend engine gets fed without a
+  // scheduler — it had no production caller at all, and a real learner's
+  // trends, plateaus and progress events never moved.
+  try {
+    await takeDailySnapshot(L);
+  } catch {
+    /* the snapshot journals the day; it is never a condition for the plan */
+  }
+  return mission;
+}
+
+/** The learner's largest evidence-backed exam gap, or null. */
+async function topReadinessGap(L: Learner): Promise<{ skill: string; label: { en: string; zh: string } } | null> {
+  try {
+    const { buildReadiness } = await import("@/server/services/readiness");
+    const { getActiveExam } = await import("@/server/current-user");
+    return (await buildReadiness(L, await getActiveExam())).topGap;
+  } catch {
+    return null; /* readiness is an enhancement — never block the mission */
+  }
 }
 
 /** In-place lite/full toggle of a mission plan (step-04). Pure — the caller
@@ -359,6 +370,7 @@ export async function toggleTodayLite(userId: number): Promise<boolean> {
 
   // Recomputation inputs — READ-ONLY lookups, nothing is written until the
   // single atomic update below, so a failure mid-way leaves the mission as-is.
+  const L = learner(userId);
   let readingMinutes: number | null = null;
   if (plan.reading.contentId > 0) {
     const [c] = await db.select({ minutes: contents.minutes }).from(contents)
@@ -367,7 +379,7 @@ export async function toggleTodayLite(userId: number): Promise<boolean> {
   }
   let listeningPick: { id: number; title: string; minutes: number } | null = null;
   if (!toLite && plan.listening.contentId === 0 && plan.listening.status === "skipped") {
-    const sel = await pickContent("listening", userId, plan.reading.contentId || undefined);
+    const sel = await pickContent("listening", L, plan.reading.contentId || undefined);
     listeningPick = sel ? { id: sel.content.id, title: sel.content.title, minutes: sel.content.minutes } : null;
   }
   // a lite-placeholder reading slot (contentId 0) gets a real pick on expand,
@@ -375,7 +387,7 @@ export async function toggleTodayLite(userId: number): Promise<boolean> {
   // makes the reading slot useful (verify-pm ③ depends on this path)
   let readingPick: { id: number; title: string; minutes: number; noticeChunkIds: number[] } | null = null;
   if (!toLite && plan.reading.contentId === 0) {
-    const sel = await pickContent("reading", userId, plan.listening.contentId || undefined);
+    const sel = await pickContent("reading", L, plan.listening.contentId || undefined);
     if (sel) {
       const noticeRows = await noticeChunksFor(sel.content.id, sel.content.body);
       readingPick = {
@@ -386,24 +398,17 @@ export async function toggleTodayLite(userId: number): Promise<boolean> {
   }
   let extraRetrievalIds: number[] = [];
   if (!toLite && plan.retrieval.status !== "done") {
-    const { generateReviewQueue: canonicalQueue } = await import("@/server/services/retention");
     const existing = new Set(plan.retrieval.itemIds);
-    extraRetrievalIds = (await canonicalQueue(userId, 12))
+    extraRetrievalIds = (await generateReviewQueue(L, 12))
       .map((q) => q.retrievalItemId)
       .filter((id) => !existing.has(id));
   }
 
   const nextPlan = applyLiteToggle(plan, toLite, { readingMinutes, listeningPick, readingPick, extraRetrievalIds });
 
-  const keys = ["reading", "listening", "notice", "deep", "retrieval", "speaking", "transfer"] as const;
-  const allSettled = keys.every((k) => {
-    const s = (nextPlan[k] as { status: StepStatus }).status;
-    return s === "done" || s === "skipped";
-  });
-
   await db
     .update(dailyMissions)
-    .set({ plan: nextPlan, status: allSettled ? "completed" : "pending" })
+    .set({ plan: nextPlan, status: isPlanSettled(nextPlan) ? "completed" : "pending" })
     .where(eq(dailyMissions.id, mission.id));
   return toLite;
 }
@@ -412,22 +417,32 @@ export async function getOrCreateTodayMission(userId: number): Promise<DailyMiss
   return (await getTodayMission(userId)) ?? (await generateTodayMission(userId));
 }
 
-type StepKey = "reading" | "listening" | "notice" | "deep" | "retrieval" | "speaking" | "transfer";
+const MISSION_STEPS = ["reading", "listening", "notice", "deep", "retrieval", "speaking", "transfer"] as const;
+type StepKey = (typeof MISSION_STEPS)[number];
+
+/** A plan is settled when no step is still waiting on the learner. */
+export const isPlanSettled = (plan: MissionPlan): boolean =>
+  MISSION_STEPS.every((k) => plan[k].status === "done" || plan[k].status === "skipped");
 
 export async function markStepDone(userId: number, step: StepKey): Promise<void> {
   const mission = await getTodayMission(userId);
   if (!mission) return;
   const plan = mission.plan as MissionPlan;
   (plan[step] as { status: StepStatus }).status = "done";
-  const keys: StepKey[] = ["reading", "listening", "notice", "deep", "retrieval", "speaking", "transfer"];
-  const allDone = keys.every((k) => {
-    const s = (plan[k] as { status: StepStatus }).status;
-    return s === "done" || s === "skipped";
-  });
+  const settled = isPlanSettled(plan);
   await db
     .update(dailyMissions)
-    .set({ plan, status: allDone ? "completed" : "pending" })
+    .set({ plan, status: settled ? "completed" : "pending" })
     .where(eq(dailyMissions.id, mission.id));
+  if (!settled) return;
+  // A finished day is the other moment worth journaling: the evening
+  // snapshot carries the whole day's evidence (takeDailySnapshot compares
+  // with this morning's version, so only real change is recorded).
+  try {
+    await takeDailySnapshot(learner(userId));
+  } catch {
+    /* the snapshot journals the day; completing the mission must not fail */
+  }
 }
 
 export async function bumpMissionSpeakingRounds(userId: number): Promise<void> {

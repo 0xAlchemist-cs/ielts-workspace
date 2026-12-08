@@ -2,6 +2,7 @@ import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { vocabularies as vocabT } from "@/db/schema";
 import { generateReviewQueue, type ReviewQueueEntry } from "./retention";
+import type { LearnerRef } from "./learner";
 
 /* ── Today's expression — the daily one-card hook on the homepage ──────────
  * Source of truth is the user's own memory: the highest-priority chunk/vocab
@@ -18,9 +19,9 @@ export interface TodaysExpression {
   category: ReviewQueueEntry["category"];
 }
 
-export async function getTodaysExpression(userId: number): Promise<TodaysExpression | null> {
+export async function getTodaysExpression(ref: LearnerRef): Promise<TodaysExpression | null> {
   // buildEntry can drop entries (source row deleted) — ask for a few, take the first usable
-  const queue = await generateReviewQueue(userId, 6);
+  const queue = await generateReviewQueue(ref, 6);
   const top = queue.find((q) => q.itemType === "chunk" || q.itemType === "vocab");
   if (!top) return null;
 

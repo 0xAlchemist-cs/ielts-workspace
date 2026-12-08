@@ -1,16 +1,21 @@
-import { and, desc, eq, lte, sql } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { chunks, errors, retrievalItems, reviewHistory, contents, dailyMissions, learningProfiles } from "@/db/schema";
+import { dailyMissions } from "@/db/schema";
 import { computeFullProfile } from "@/server/services/learning-profile";
-import { detectErrorPatterns } from "@/server/services/learning-profile";
-import { generateReviewQueue } from "@/server/services/retention";
+import { generateReviewQueue, type ReviewQueueEntry } from "@/server/services/retention";
+import { getTrajectory } from "@/server/services/trajectory";
+import { asLearner, type LearnerRef } from "@/server/services/learner";
+import { chooseFocus, rankByNeed } from "@/lib/focus-policy";
 import { plural } from "@/lib/plural";
-import type { MissionRationale, MissionOutcome } from "@/lib/types";
-import type { DailyMission } from "@/db/schema";
+import type { MissionRationale } from "@/lib/types";
 
 /* ── Adaptive Priority Engine ───────────────────────────────────────────────
  * Every mission decision is explainable. The engine computes 6 weighted
- * factors and outputs a rationale the user can read and audit. */
+ * factors and outputs a rationale the user can read and audit.
+ *
+ * WHICH skill leads is decided by the pure focus policy (src/lib/focus-policy
+ * — rankByNeed + chooseFocus, unit-tested without a database);
+ * computeMissionDecision only gathers the evidence and decides the volume. */
 
 export interface PriorityFactor {
   name: string;
@@ -31,11 +36,11 @@ export interface MissionDecision {
   recommendedLength: "quick" | "standard" | "deep";
 }
 
-const SKILL_ROTATION = ["reading", "listening", "speaking", "writing", "retrieval"] as const;
+const DAY = 86_400_000;
 
 /** Daily length: the time budget first, then the engine's overall urgency —
- * a screaming day (totalWeighted ≥ 70) earns one more level of practice; a
- * 15-minute day never exceeds quick however urgent. Pure — unit-tested. */
+ *  a screaming day (totalWeighted ≥ 70) earns one more level of practice; a
+ *  15-minute day never exceeds quick however urgent. Pure — unit-tested. */
 export function recommendLength(dailyMinutes: number, totalWeighted: number): "quick" | "standard" | "deep" {
   const levels = ["quick", "standard", "deep"] as const;
   let idx = dailyMinutes <= 15 ? 0 : dailyMinutes <= 40 ? 1 : 2;
@@ -43,33 +48,31 @@ export function recommendLength(dailyMinutes: number, totalWeighted: number): "q
   return levels[idx];
 }
 
-export async function computeMissionDecision(userId: number): Promise<MissionDecision> {
-  // ── Fetch all decision inputs ────────────────────────────────────────────
-  const [fullProfile, errorPatterns, dueItems, activeErrors, recentReviews, pastMissions, [profile]] =
-    await Promise.all([
-      computeFullProfile(userId),
-      detectErrorPatterns(userId),
-      db.select().from(retrievalItems)
-        .where(and(eq(retrievalItems.userId, userId), lte(retrievalItems.dueAt, Date.now() + 86_400_000)))
-        .orderBy(retrievalItems.dueAt)
-        .limit(20),
-      db.select().from(errors)
-        .where(and(eq(errors.userId, userId), eq(errors.status, "active")))
-        .orderBy(desc(errors.occurrenceCount))
-        .limit(5),
-      db.select().from(reviewHistory)
-        .where(and(eq(reviewHistory.userId, userId), sql`${reviewHistory.createdAt} > ${Date.now() - 7 * 86_400_000}`))
-        .orderBy(desc(reviewHistory.createdAt))
-        .limit(20),
-      db.select().from(dailyMissions)
-        .where(eq(dailyMissions.userId, userId))
-        .orderBy(desc(dailyMissions.createdAt))
-        .limit(3),
-      db.select({ dailyMinutes: learningProfiles.dailyMinutes }).from(learningProfiles)
-        .where(eq(learningProfiles.userId, userId)).limit(1),
-    ]);
-
+export async function computeMissionDecision(
+  ref: LearnerRef,
+  /** the canonical queue, when the caller already built it (≥ 12 entries) */
+  queue?: readonly ReviewQueueEntry[],
+): Promise<MissionDecision> {
+  const L = asLearner(ref);
+  const now = Date.now();
+  // ── Gather the evidence (one Learner pass) ──────────────────────────────
+  const [fullProfile, items, reviews, errors, [lastMission], profile, trajectory] = await Promise.all([
+    computeFullProfile(L),
+    L.items(),
+    L.latestReviews(20),
+    L.errors(),
+    db.select({ date: dailyMissions.date, plan: dailyMissions.plan }).from(dailyMissions)
+      .where(eq(dailyMissions.userId, L.userId)).orderBy(desc(dailyMissions.createdAt)).limit(1),
+    L.profile(),
+    getTrajectory(L.userId, 30),
+  ]);
   const dailyMinutes = profile?.dailyMinutes ?? 45;
+  const errorPatterns = fullProfile.errorPatterns;
+  const dueItems = items.filter((i) => i.dueAt <= now + DAY).slice(0, 20);
+  const activeErrors = errors.filter((e) => e.status !== "resolved").slice(0, 5);
+  const recentReviews = reviews.filter((r) => r.createdAt > now - 7 * DAY);
+  const lastPlan = lastMission?.plan as { rationale?: { primaryFocus?: { skill?: string } } } | null;
+  const lastSkill = lastPlan?.rationale?.primaryFocus?.skill;
 
   // ── Factor 1: Weakness (from learning profile) — weight 0.30 ────────────
   // weakest.score === null means "no VERIFIED evidence yet": the weakness
@@ -102,7 +105,7 @@ export async function computeMissionDecision(userId: number): Promise<MissionDec
   };
 
   // ── Factor 3: Retrieval Urgency (from SM-2 due dates) — weight 0.20 ────
-  const overdueCount = dueItems.filter((i) => i.dueAt <= Date.now()).length;
+  const overdueCount = dueItems.filter((i) => i.dueAt <= now).length;
   const dueSoonCount = dueItems.length - overdueCount;
   const urgencyScore = Math.min(100, overdueCount * 15 + dueSoonCount * 5);
   const urgencyFactor: PriorityFactor = {
@@ -114,24 +117,26 @@ export async function computeMissionDecision(userId: number): Promise<MissionDec
   };
 
   // ── Factor 4: IELTS Relevance — weight 0.15 ─────────────────────────────
+  // No attempts this week is no evidence either way. It used to score as 0%
+  // accuracy — the worst possible week — for a learner who simply had not
+  // reviewed yet. Neutral 50, the same rule the weakness factor follows.
   const weekFailures = recentReviews.filter((r) => r.correct === 0).length;
   const recentAccuracy = recentReviews.length
     ? Math.round((recentReviews.filter((r) => r.correct === 1).length / recentReviews.length) * 100)
     : 0;
-  const ieltsScore = Math.max(0, 100 - recentAccuracy); // lower accuracy = higher IELTS training need
+  const ieltsScore = recentReviews.length ? Math.max(0, 100 - recentAccuracy) : 50;
   const ieltsFactor: PriorityFactor = {
     name: "IELTS Relevance",
     weight: 0.15,
     rawScore: ieltsScore,
     weightedScore: ieltsScore * 0.15,
-    detail: `Recent accuracy: ${recentAccuracy}% (${plural(recentReviews.length, "attempt")}, ${plural(weekFailures, "failure")} this week).`,
+    detail: recentReviews.length
+      ? `Recent accuracy: ${recentAccuracy}% (${plural(recentReviews.length, "attempt")}, ${plural(weekFailures, "failure")} this week).`
+      : "No retrieval attempts this week — neutral until there is evidence.",
   };
 
   // ── Factor 5: Transfer Value (cross-module items) — weight 0.10 ─────────
-  const lowTransferChunks = dueItems.filter((i) => {
-    const ls = i.learningState;
-    return ls && ls.state === "retrieval" || ls?.state === "usage";
-  });
+  const lowTransferChunks = dueItems.filter((i) => i.learningState?.state === "retrieval" || i.learningState?.state === "usage");
   const transferScore = Math.min(100, lowTransferChunks.length * 20);
   const transferFactor: PriorityFactor = {
     name: "Transfer Value",
@@ -145,7 +150,7 @@ export async function computeMissionDecision(userId: number): Promise<MissionDec
   const staleItems = dueItems.filter((i) => {
     if (!i.learningState?.lastProductionAt && !i.learningState?.lastContextualAt) return false;
     const lastSeen = Math.max(i.learningState.lastProductionAt ?? 0, i.learningState.lastContextualAt ?? 0);
-    return Date.now() - lastSeen > 3 * 86_400_000;
+    return now - lastSeen > 3 * DAY;
   });
   const decayScore = Math.min(100, staleItems.length * 25);
   const decayFactor: PriorityFactor = {
@@ -158,47 +163,18 @@ export async function computeMissionDecision(userId: number): Promise<MissionDec
       : "All items recently exercised.",
   };
 
-  // ── Trajectory feedback: adjust weights based on 30-day trends ─────────
-  const { getTrajectory } = await import("@/server/services/trajectory");
-  const { plateau, acceleration } = await getTrajectory(userId, 30);
-
-  // If a skill is plateauing, increase its weakness weight
-  const plateauSkills = new Set(plateau.map((p) => p.skill.toLowerCase()));
-  // If a skill is accelerating, decrease its priority (give time to others)
-  const acceleratingSkills = new Set(acceleration.map((a) => a.skill.toLowerCase()));
-
-  // ── Determine primary skill (with diversity + trajectory) ────────────────
-  // Weakest link maps to primary skill
-  const weakestSkill = weakest.skill.toLowerCase();
-  const primarySkill = (["listening", "reading", "speaking", "writing"].includes(weakestSkill)
-    ? weakestSkill
-    : "listening") as MissionDecision["primarySkill"];
-
-  // Diversity: check last mission's focus
-  const lastMission = pastMissions[0];
-  const lastPlan = lastMission?.plan as { rationale?: { primaryFocus?: { skill: string } } } | undefined;
-  const lastPrimary = lastPlan?.rationale?.primaryFocus?.skill?.toLowerCase();
-  let diversityNote: string | undefined;
-  let adjustedSkill = primarySkill;
-
-  if (lastPrimary === primarySkill && pastMissions.length > 0) {
-    // Rotate to next skill to avoid burnout on same area
-    const idx = SKILL_ROTATION.indexOf(primarySkill as typeof SKILL_ROTATION[number]);
-    adjustedSkill = SKILL_ROTATION[(idx + 1) % SKILL_ROTATION.length] as MissionDecision["primarySkill"];
-    diversityNote = `Yesterday's primary was also ${primarySkill} — rotating to ${adjustedSkill} for balanced training.`;
-  }
-
-  // Trajectory adjustment: plateaued skills get priority boost
-  if (plateauSkills.has(adjustedSkill)) {
+  // ── Trajectory feedback: which skill leads, and whether it is flat ──────
+  const focus = chooseFocus({
+    standings: rankByNeed(fullProfile),
+    last: lastSkill ? { skill: String(lastSkill).toLowerCase(), date: lastMission!.date } : null,
+    plateau: new Set(trajectory.plateau.map((p) => p.skill.toLowerCase())),
+    accelerating: new Set(trajectory.acceleration.map((a) => a.skill.toLowerCase())),
+  });
+  // A plateaued focus skill raises the retrieval urgency: same area, new format
+  if (focus.plateaued) {
     urgencyFactor.rawScore = Math.min(100, urgencyFactor.rawScore + 20);
     urgencyFactor.weightedScore = urgencyFactor.rawScore * urgencyFactor.weight;
-    urgencyFactor.detail += ` [Plateau detected: ${adjustedSkill} flat for 14 days — format change needed.]`;
-  }
-
-  // Accelerating skills get deprioritized
-  if (acceleratingSkills.has(adjustedSkill) && !plateauSkills.has(adjustedSkill)) {
-    const altSkill = SKILL_ROTATION[(SKILL_ROTATION.indexOf(adjustedSkill) + 2) % SKILL_ROTATION.length];
-    diversityNote = (diversityNote ?? "") + ` ${adjustedSkill} is accelerating — shifting focus to ${altSkill} to balance growth.`;
+    urgencyFactor.detail += ` [Plateau detected: ${focus.skill} flat for 14 days — format change needed.]`;
   }
 
   // ── Normalize factor weights to exactly 100%, then let overall urgency
@@ -218,12 +194,9 @@ export async function computeMissionDecision(userId: number): Promise<MissionDec
 
   // ── Select retrieval items (step-03: canonical queue is the single
   // source of WHICH items, in WHICH order). The engine keeps only the
-  // VOLUME decision: recommendedLength → 5/8/12. The old second path (an
-  // unordered due-items limit(20) re-sorted by a two-key rule) diverged
-  // from the canonical priorities, missed pure retention-check items, and
-  // could carry orphaned rows whose source entities were gone. ──────────
+  // VOLUME decision: recommendedLength → 5/8/12. ──────────────────────────
   const canonicalCount = recommendedLength === "quick" ? 5 : recommendedLength === "standard" ? 8 : 12;
-  const canonicalQueue = await generateReviewQueue(userId, canonicalCount);
+  const canonicalQueue = queue ? queue.slice(0, canonicalCount) : await generateReviewQueue(L, canonicalCount);
   const retrievalItemIds = canonicalQueue.map((q) => q.retrievalItemId);
 
   // ── Select target chunks: the chunk entities behind the same canonical
@@ -243,79 +216,24 @@ export async function computeMissionDecision(userId: number): Promise<MissionDec
   if (failedItems.length > 0) urgentItems.push(`${plural(failedItems.length, "item")} with repeated retrieval failures`);
 
   const rationale: MissionRationale = {
-    headline: `Focus: ${adjustedSkill} → ${weakest.subSkill}. ` +
+    headline: `Focus: ${focus.skill} → ${focus.subSkill}. ` +
       (urgentItems.length > 0
         ? `Urgent: ${urgentItems[0]}.`
-        : `Maintaining steady progress across all skills.`),
-    factors: [weaknessFactor, errorRiskFactor, urgencyFactor, ieltsFactor, transferFactor, decayFactor],
-    primaryFocus: { skill: adjustedSkill, subSkill: weakest.subSkill, score: weakestScore },
-    diversityNote,
+        : "Maintaining steady progress across all skills."),
+    factors,
+    primaryFocus: { skill: focus.skill, subSkill: focus.subSkill, score: focus.score },
+    ...(focus.note ? { diversityNote: focus.note } : {}),
     urgentItems,
   };
 
   return {
-    primarySkill: adjustedSkill,
-    primarySubSkill: weakest.subSkill,
-    factors: [weaknessFactor, errorRiskFactor, urgencyFactor, ieltsFactor, transferFactor, decayFactor],
+    primarySkill: focus.skill,
+    primarySubSkill: focus.subSkill,
+    factors,
     rationale,
     retrievalItemIds,
     targetChunkIds,
     targetErrorIds,
     recommendedLength,
-  };
-}
-
-/** Generate Mission Outcome: what changed during this session. */
-export async function computeMissionOutcome(
-  userId: number,
-  missionId: number,
-): Promise<MissionOutcome> {
-  // Snapshot "after" metrics
-  const [reviewRows, chunkRows, errorRows] = await Promise.all([
-    db.select().from(reviewHistory)
-      .where(and(eq(reviewHistory.userId, userId), sql`${reviewHistory.createdAt} > ${Date.now() - 86_400_000}`)),
-    db.select().from(chunks).where(eq(chunks.userId, userId)),
-    db.select().from(errors).where(and(eq(errors.userId, userId), eq(errors.status, "active"))),
-  ]);
-
-  const todayAccuracy = reviewRows.length
-    ? Math.round((reviewRows.filter((r) => r.correct === 1).length / reviewRows.length) * 100)
-    : 0;
-  const activeChunks = chunkRows.filter((c) => c.activatedAt !== null).length;
-  const activeErrors = errorRows.length;
-
-  // Find items that improved (moved states today)
-  const improvements: string[] = [];
-  const needsAttention: string[] = [];
-
-  for (const item of chunkRows) {
-    if (!item.activatedAt || item.activatedAt < Date.now() - 86_400_000) continue;
-    // Activated today
-    improvements.push(`"${item.text}" moved to Active — you produced it in real output.`);
-  }
-
-  // Check for items that failed retrieval today
-  const todayFailures = reviewRows.filter((r) => r.correct === 0 && r.createdAt > Date.now() - 86_400_000);
-  for (const f of todayFailures.slice(0, 3)) {
-    needsAttention.push(`"${f.expected}" failed retrieval — still needs production practice.`);
-  }
-
-  // Check error improvements
-  const improvingErrors = errorRows.filter((e) => e.correctedCount > 0 && e.status !== "active");
-  for (const e of improvingErrors.slice(0, 2)) {
-    improvements.push(`"${e.wrongForm}" error improving (${e.correctedCount} corrections).`);
-  }
-
-  const highErrors = errorRows.filter((e) => e.severity === "high");
-  for (const e of highErrors.slice(0, 2)) {
-    needsAttention.push(`"${e.wrongForm}" still high-severity (${e.occurrenceCount} occurrences).`);
-  }
-
-  return {
-    completedAt: Date.now(),
-    improvements,
-    needsAttention,
-    metricsBefore: { retrievalAccuracy: 0, activeChunks: 0, errorCount: 0 }, // filled by caller
-    metricsAfter: { retrievalAccuracy: todayAccuracy, activeChunks, errorCount: activeErrors },
   };
 }

@@ -561,7 +561,13 @@ export const ieltsTasks = sqliteTable("ielts_tasks", {
   /** Listening tasks: audio file under public/ to play while answering (null = none). */
   audioUrl: text("audio_url"),
   createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
-});
+}, (t) => [
+  // Covers "which tasks of this skill, at which difficulty": adaptive
+  // selection reads id + difficulty for one skill and loads only the task it
+  // serves — without the index that read walks the table's main pages even
+  // though the passages and questions it carries are never touched.
+  index("idx_ielts_tasks_skill_difficulty").on(t.skill, t.difficulty),
+]);
 
 // ── V12.2 CET written-test tasks (official structure: 写作|听力|阅读|翻译) ────
 // Shape mirrors ielts_tasks where useful but stays a separate table: the

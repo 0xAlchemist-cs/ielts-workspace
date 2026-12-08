@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   chunks,
@@ -8,12 +8,10 @@ import {
   retrievalItems,
   vocabularies,
   type Chunk,
-  type RetrievalItem,
 } from "@/db/schema";
 import { gradeRetrieval } from "@/lib/grading";
 import type { GradeTarget } from "@/lib/grading";
 import type { ItemLearningState, ModuleContext, ReviewMode } from "@/lib/types";
-import { CHUNK_DETECT } from "@/lib/chunk-detect";
 import { advanceState, decideFormat, holisticStrength } from "@/lib/retrieval-engine";
 import { recordEvent } from "@/server/services/progress";
 import { logChunkEvent, markChunkActivated } from "@/server/services/events";
@@ -32,16 +30,6 @@ export function escapeRe(s: string): string {
  * canonical queue: generateReviewQueue in retention.ts. */
 
 // ── SM-2 variant with production weighting ──────────────────────────────────
-
-export function computeStrength(item: RetrievalItem): number {
-  const total = item.successCount + item.failCount;
-  const successRate = total ? item.successCount / total : 0;
-  const s =
-    0.5 * successRate +
-    0.25 * Math.min(1, item.successCount / 5) +
-    0.25 * Math.min(1, item.intervalDays / 21);
-  return Math.round(Math.min(100, Math.max(0, s * 100)));
-}
 
 export interface ReviewResult {
   quality: 0 | 3 | 5;

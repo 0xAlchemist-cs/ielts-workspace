@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { cetExamSessions } from "@/db/schema";
 
@@ -110,11 +110,6 @@ export async function advanceSection(
   // submitted sessions leave the "live" query — read the final row directly
   const [updated] = await db.select().from(cetExamSessions).where(eq(cetExamSessions.id, sessionId)).limit(1);
   return toState(updated);
-}
-
-async function finalState(sessionId: number, exam: "cet4" | "cet6"): Promise<ExamSessionState> {
-  const rows = await db.select().from(cetExamSessions).where(eq(cetExamSessions.id, sessionId)).limit(1);
-  return toState(rows[0])!;
 }
 
 type Row = typeof cetExamSessions.$inferSelect;

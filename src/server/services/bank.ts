@@ -13,6 +13,7 @@ import {
   type Vocabulary,
 } from "@/db/schema";
 import type { ErrorCategory, WordAnalysis } from "@/lib/types";
+import { nextErrorStreak } from "@/lib/error-lifecycle";
 import { lookupWord } from "@/server/services/dictionary";
 import { ensureRetrievalItem } from "@/server/services/retrieval";
 import { recordEvent } from "@/server/services/progress";
@@ -191,12 +192,15 @@ export async function addError(
     .where(and(eq(errors.userId, userId), eq(errors.wrongForm, wrong), eq(errors.category, data.category)))
     .limit(1);
   if (existing.length) {
+    // regression: a re-occurrence is the mistake recurring — back to active
+    // with the streak restarted, the same transition a wrong review answer causes
+    const streak = nextErrorStreak(existing[0], 0);
     const [row] = await db
       .update(errors)
       .set({
         occurrenceCount: existing[0].occurrenceCount + 1,
         lastSeenAt: Date.now(),
-        status: "active", // regression: any re-occurrence resets to active
+        ...streak,
         ...(data.sourceModule && !existing[0].sourceModule ? { sourceModule: data.sourceModule } : {}),
       })
       .where(eq(errors.id, existing[0].id))
@@ -227,7 +231,10 @@ export async function listErrors(userId: number, includeResolved = false): Promi
     .from(errors)
     .where(eq(errors.userId, userId))
     .orderBy(desc(errors.occurrenceCount), desc(errors.lastSeenAt));
-  return includeResolved ? rows : rows.filter((r) => r.status === "active");
+  // open = everything not resolved; improving/stable mistakes are on their
+  // way out but still live (they used to vanish from this list after one
+  // correct review — from here, from revenge practice and from the AI prompt)
+  return includeResolved ? rows : rows.filter((r) => r.status !== "resolved");
 }
 
 export async function toggleErrorStatus(userId: number, errorId: number): Promise<void> {
@@ -235,7 +242,9 @@ export async function toggleErrorStatus(userId: number, errorId: number): Promis
   if (!rows.length) return;
   await db
     .update(errors)
-    .set({ status: rows[0].status === "active" ? "resolved" : "active" })
+    // any live state closes in one click (improving/stable used to need two:
+    // the first click only turned them into "active")
+    .set({ status: rows[0].status === "resolved" ? "active" : "resolved" })
     .where(eq(errors.id, errorId));
 }
 

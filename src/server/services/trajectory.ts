@@ -1,15 +1,11 @@
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
-import {
-  learningSnapshots, progressEvents, reviewHistory, chunks, vocabularies,
-  errors, speakingAttempts, writingAttempts, listeningMisses, chunkEvents,
-  learningProfiles,
-} from "@/db/schema";
+import { learningSnapshots, progressEvents } from "@/db/schema";
 import { computeFullProfile, isMockAttempt } from "@/server/services/learning-profile";
+import { asLearner, type LearnerRef } from "@/server/services/learner";
 import { todayKey } from "@/lib/text";
-import type {
-  LearningSnapshot, ProgressEvent, SkillTrend, Bottleneck, IeltsReadiness, WeeklyReview,
-} from "@/lib/types";
+import { shiftDays } from "@/lib/goal-plan-math";
+import type { LearningSnapshot, SkillTrend, Bottleneck, IeltsReadiness } from "@/lib/types";
 
 /* ── Learning Trajectory Engine ────────────────────────────────────────────
  * Evidence → Measurement → Diagnosis → Decision. Every conclusion traces
@@ -17,21 +13,25 @@ import type {
 
 const DAY = 86_400_000;
 
-/** Take today's snapshot and store it (idempotent per day). */
-export async function takeDailySnapshot(userId: number): Promise<LearningSnapshot> {
-  const fullProfile = await computeFullProfile(userId);
+/** Take today's snapshot and store it (idempotent per day — a second pass
+ *  the same day refreshes it with the day's later evidence). */
+export async function takeDailySnapshot(ref: LearnerRef): Promise<LearningSnapshot> {
+  const L = asLearner(ref);
+  const userId = L.userId;
+  const now = Date.now();
+  const fullProfile = await computeFullProfile(L);
 
-  const [reviewRows, chunkRows, vocabRows, errorRows, speakRows, writeRows, listenRows, eventRows] =
+  const [reviewRows, chunkRows, vocabRows, errorRows, speakFeedback, writeFeedback, eventRows] =
     await Promise.all([
-      db.select().from(reviewHistory).where(and(eq(reviewHistory.userId, userId), sql`${reviewHistory.createdAt} > ${Date.now() - DAY}`)),
-      db.select().from(chunks).where(eq(chunks.userId, userId)),
-      db.select().from(vocabularies).where(eq(vocabularies.userId, userId)),
-      db.select().from(errors).where(and(eq(errors.userId, userId), eq(errors.status, "active"))),
-      db.select().from(speakingAttempts).where(eq(speakingAttempts.userId, userId)),
-      db.select().from(writingAttempts).where(eq(writingAttempts.userId, userId)),
-      db.select().from(listeningMisses).where(eq(listeningMisses.userId, userId)),
-      db.select().from(chunkEvents).where(and(eq(chunkEvents.userId, userId), sql`${chunkEvents.createdAt} > ${Date.now() - DAY}`)),
+      L.reviews(now - DAY + 1), // the last 24 h
+      L.chunks(),
+      L.vocab(),
+      L.errors(),
+      L.attemptFeedback("speaking"), // every attempt: sample counts feed confidence
+      L.attemptFeedback("writing"),
+      L.events(),
     ]);
+  const todayEvents = eventRows.filter((e) => e.createdAt > now - DAY);
 
   const todayReviews = reviewRows.length;
   const todayCorrect = reviewRows.filter((r) => r.correct === 1).length;
@@ -39,8 +39,9 @@ export async function takeDailySnapshot(userId: number): Promise<LearningSnapsho
 
   const activeChunks = chunkRows.filter((c) => c.activatedAt !== null).length;
   const activeVocab = vocabRows.filter((v) => v.status === "active").length;
-  const recurringErrors = errorRows.filter((e) => e.occurrenceCount >= 2).length;
-  const meaningfulEvents = eventRows.filter((e) =>
+  // "live" mistakes: everything not yet resolved
+  const recurringErrors = errorRows.filter((e) => e.status !== "resolved" && e.occurrenceCount >= 2).length;
+  const meaningfulEvents = todayEvents.filter((e) =>
     ["retrieval_success", "generation_pass", "context_transfer", "speaking_use", "ielts_use"].includes(e.type)
   ).length;
 
@@ -75,12 +76,23 @@ export async function takeDailySnapshot(userId: number): Promise<LearningSnapsho
   // at least one real graded production sample — a mock-only day renders
   // null ("insufficient evidence"), never a number that reads like a
   // calibrated band. Old snapshots are never rewritten.
-  const realSpeakCount = speakRows.filter((r) => !isMockAttempt(r)).length;
-  const realWriteCount = writeRows.filter((r) => !isMockAttempt(r)).length;
+  const realSpeakCount = speakFeedback.filter((f) => !isMockAttempt({ feedback: f })).length;
+  const realWriteCount = writeFeedback.filter((f) => !isMockAttempt({ feedback: f })).length;
   const readiness = estimateIeltsReadiness(snapshot, realSpeakCount, realWriteCount);
   snapshot.estimatedIelts = realSpeakCount + realWriteCount > 0
     ? readiness.reduce((a, r) => a + (r.low + r.high) / 2, 0) / readiness.length
     : null;
+
+  // "before" = the newest snapshot up to and including today — today's own
+  // earlier version when the mission already took one. Read BEFORE the
+  // upsert, so a second pass reports only what changed since that pass, never
+  // the whole day twice.
+  const [before] = await db
+    .select()
+    .from(learningSnapshots)
+    .where(and(eq(learningSnapshots.userId, userId), lte(learningSnapshots.date, snapshot.date)))
+    .orderBy(desc(learningSnapshots.date))
+    .limit(1);
 
   // Store (upsert by date)
   await db
@@ -91,17 +103,9 @@ export async function takeDailySnapshot(userId: number): Promise<LearningSnapsho
       set: { snapshot },
     });
 
-  // Record progress events (compare with yesterday's snapshot)
-  const [yesterday] = await db
-    .select()
-    .from(learningSnapshots)
-    .where(and(eq(learningSnapshots.userId, userId), sql`${learningSnapshots.date} < ${snapshot.date}`))
-    .orderBy(desc(learningSnapshots.date))
-    .limit(1);
-
-  if (yesterday) {
-    const prev = yesterday.snapshot;
-    await recordProgressDeltas(userId, prev, snapshot);
+  // Record progress events (compare with what the learner looked like before)
+  if (before) {
+    await recordProgressDeltas(userId, before.snapshot, snapshot);
   }
 
   return snapshot;
@@ -136,14 +140,39 @@ async function recordProgressDeltas(userId: number, prev: LearningSnapshot, curr
   }
 }
 
-/** Get trajectory: skill trends with direction and attribution. */
-export async function getTrajectory(userId: number, days: 7 | 30 | 90 | 365 = 30): Promise<{
+export interface TrajectoryView {
   snapshots: LearningSnapshot[];
   trends: SkillTrend[];
   bottleneck: Bottleneck | null;
   plateau: { skill: string; detail: string }[];
   acceleration: { skill: string; detail: string }[];
-}> {
+}
+
+const SKILL_KEYS: { key: keyof LearningSnapshot; label: string }[] = [
+  { key: "overall", label: "Overall" },
+  { key: "listening", label: "Listening" },
+  { key: "reading", label: "Reading" },
+  { key: "speaking", label: "Speaking" },
+  { key: "writing", label: "Writing" },
+  { key: "retrievalAccuracy", label: "Retrieval" },
+  { key: "transferRate", label: "Transfer" },
+];
+
+/** The newest snapshot at least `days` older than the latest one; when the
+ *  history is shorter, the oldest there is (`spans: false`). Windows are
+ *  measured in calendar days, not rows — a learner who skips days would
+ *  otherwise have "a week ago" mean three weeks. */
+function daysBefore(snapshots: LearningSnapshot[], days: number): { snap: LearningSnapshot; spans: boolean } {
+  const latest = new Date(`${snapshots[snapshots.length - 1]!.date}T00:00:00`).getTime();
+  const cutoff = todayKey(new Date(shiftDays(latest, -days)));
+  for (let i = snapshots.length - 1; i >= 0; i--) {
+    if (snapshots[i]!.date <= cutoff) return { snap: snapshots[i]!, spans: true };
+  }
+  return { snap: snapshots[0]!, spans: false };
+}
+
+/** Get trajectory: skill trends with direction and attribution. */
+export async function getTrajectory(userId: number, days: 7 | 30 | 90 | 365 = 30): Promise<TrajectoryView> {
   const since = todayKey(new Date(Date.now() - days * DAY));
   const rows = await db
     .select()
@@ -156,19 +185,9 @@ export async function getTrajectory(userId: number, days: 7 | 30 | 90 | 365 = 30
     return { snapshots, trends: [], bottleneck: null, plateau: [], acceleration: [] };
   }
 
-  const latest = snapshots[snapshots.length - 1];
-  const weekAgo = snapshots[Math.max(0, snapshots.length - 8)];
-  const monthAgo = snapshots[Math.max(0, snapshots.length - 31)];
-
-  const skillKeys: { key: keyof LearningSnapshot; label: string }[] = [
-    { key: "overall", label: "Overall" },
-    { key: "listening", label: "Listening" },
-    { key: "reading", label: "Reading" },
-    { key: "speaking", label: "Speaking" },
-    { key: "writing", label: "Writing" },
-    { key: "retrievalAccuracy", label: "Retrieval" },
-    { key: "transferRate", label: "Transfer" },
-  ];
+  const latest = snapshots[snapshots.length - 1]!;
+  const week = daysBefore(snapshots, 7);
+  const month = daysBefore(snapshots, 30);
 
   // Fetch attribution evidence from progress_events
   const events = await db
@@ -178,13 +197,13 @@ export async function getTrajectory(userId: number, days: 7 | 30 | 90 | 365 = 30
     .orderBy(desc(progressEvents.createdAt))
     .limit(50);
 
-  const trends: SkillTrend[] = skillKeys.map(({ key, label }) => {
+  const trends: SkillTrend[] = SKILL_KEYS.map(({ key, label }) => {
     const current = latest[key] as number;
-    const w7 = current - (weekAgo[key] as number);
-    const w30 = current - (monthAgo[key] as number);
+    const w7 = current - (week.snap[key] as number);
+    const w30 = current - (month.snap[key] as number);
 
     let direction: SkillTrend["direction"] = "insufficient-data";
-    if (snapshots.length >= 7) {
+    if (week.spans) {
       if (w7 > 3) direction = "improving";
       else if (w7 < -3) direction = "declining";
       else direction = "plateau";
@@ -201,28 +220,19 @@ export async function getTrajectory(userId: number, days: 7 | 30 | 90 | 365 = 30
   // ── Bottleneck detection ───────────────────────────────────────────────
   const bottleneck = detectBottleneck(latest, trends);
 
-  // ── Plateau detection: <±2 change over 14 days ─────────────────────────
-  const plateau: { skill: string; detail: string }[] = [];
-  if (snapshots.length >= 14) {
-    const twoWeeksAgo = snapshots[snapshots.length - 15];
-    for (const { key, label } of skillKeys) {
-      const change = (latest[key] as number) - (twoWeeksAgo[key] as number);
-      if (Math.abs(change) <= 2 && snapshots.length >= 14) {
+  // ── Over one real fortnight: plateau (|Δ| ≤ 2) or acceleration (Δ ≥ +8) ──
+  const plateau: TrajectoryView["plateau"] = [];
+  const acceleration: TrajectoryView["acceleration"] = [];
+  const fortnight = daysBefore(snapshots, 14);
+  if (fortnight.spans) {
+    for (const { key, label } of SKILL_KEYS) {
+      const change = (latest[key] as number) - (fortnight.snap[key] as number);
+      if (Math.abs(change) <= 2) {
         plateau.push({
           skill: label,
           detail: `${label} has been ${latest[key]} ± 2 for 14 days. Consider changing task format, context, or difficulty.`,
         });
-      }
-    }
-  }
-
-  // ── Acceleration detection: >8 gain over 14 days ────────────────────────
-  const acceleration: { skill: string; detail: string }[] = [];
-  if (snapshots.length >= 14) {
-    const twoWeeksAgo = snapshots[snapshots.length - 15];
-    for (const { key, label } of skillKeys) {
-      const change = (latest[key] as number) - (twoWeeksAgo[key] as number);
-      if (change >= 8) {
+      } else if (change >= 8) {
         acceleration.push({
           skill: label,
           detail: `${label} improved +${change} in 14 days — rapid progress. Priority Engine will shift focus to the next bottleneck.`,
@@ -320,118 +330,4 @@ export function estimateIeltsReadiness(
       skill: "Overall",
     },
   ];
-}
-
-/** Generate weekly review from trajectory data. */
-export async function generateWeeklyReview(userId: number): Promise<WeeklyReview | null> {
-  const { snapshots, trends } = await getTrajectory(userId, 7);
-  if (snapshots.length < 2) return null;
-
-  const latest = snapshots[snapshots.length - 1];
-  const first = snapshots[0];
-
-  const improved = trends
-    .filter((t) => t.trend7 > 2)
-    .map((t) => ({ skill: t.label, delta: t.trend7, reason: t.attribution[0] ?? "Consistent practice" }));
-
-  const stillWeak = trends
-    .filter((t) => t.current < 60 && t.current > 0)
-    .map((t) => ({ skill: t.label, score: t.current, reason: t.direction === "plateau" ? "No significant change this week" : "Needs more targeted practice" }));
-
-  // Error patterns
-  const { detectErrorPatterns } = await import("@/server/services/learning-profile");
-  const patterns = await detectErrorPatterns(userId);
-  const topErrors = patterns.slice(0, 3).map((p) => `${p.label} (×${p.occurrences})`);
-
-  // Item strength
-  const chunkRows = await db.select().from(chunks).where(eq(chunks.userId, userId));
-  const strongest = chunkRows.sort((a, b) => b.retrievalStrength - a.retrievalStrength).slice(0, 3);
-  const weakest = chunkRows.sort((a, b) => a.retrievalStrength - b.retrievalStrength).slice(0, 3);
-
-  const weekReviews = await db.select().from(reviewHistory)
-    .where(and(eq(reviewHistory.userId, userId), sql`${reviewHistory.createdAt} > ${Date.now() - 7 * DAY}`));
-  const weekAcc = weekReviews.length ? Math.round((weekReviews.filter((r) => r.correct === 1).length / weekReviews.length) * 100) : 0;
-
-  const transferEvents = await db.select().from(chunkEvents)
-    .where(and(eq(chunkEvents.userId, userId), sql`${chunkEvents.createdAt} > ${Date.now() - 7 * DAY}`));
-  const transfers = transferEvents.filter((e) => e.type === "context_transfer" || e.type === "speaking_use").length;
-  const transferAttempts = transferEvents.filter((e) => e.type === "retrieval_attempt" || e.type === "retrieval_success").length;
-
-  const ieltsBefore = first.estimatedIelts;
-  const ieltsAfter = latest.estimatedIelts;
-  const ieltsChange = ieltsBefore != null && ieltsAfter != null
-    ? `${ieltsBefore.toFixed(1)} → ${ieltsAfter.toFixed(1)} (${ieltsAfter > ieltsBefore ? "+" : ""}${(ieltsAfter - ieltsBefore).toFixed(1)})`
-    : "Insufficient data for comparison";
-
-  const bottleneck = detectBottleneck(latest, trends);
-
-  return {
-    weekOf: todayKey(new Date(Date.now() - 7 * DAY)),
-    improved,
-    stillWeak,
-    topErrors,
-    strongestItems: strongest.map((c) => `"${c.text}" (${c.retrievalStrength})`),
-    weakestItems: weakest.map((c) => `"${c.text}" (${c.retrievalStrength})`),
-    retrievalStats: { attempts: weekReviews.length, accuracy: weekAcc },
-    transferStats: { attempted: transferAttempts, succeeded: transfers },
-    ieltsChange,
-    nextPriority: bottleneck?.rootCause ?? "Continue balanced practice across all skills",
-  };
-}
-
-/** Learning efficiency: meaningful events per study time. */
-export async function getLearningEfficiency(userId: number): Promise<{
-  eventsPerHour: number;
-  retrievalPerHour: number;
-  transferPerHour: number;
-  errorResolutionRate: number;
-  rating: "high" | "medium" | "low";
-  detail: string;
-}> {
-  const events = await db.select().from(chunkEvents)
-    .where(and(eq(chunkEvents.userId, userId), sql`${chunkEvents.createdAt} > ${Date.now() - 7 * DAY}`));
-  const reviews = await db.select().from(reviewHistory)
-    .where(and(eq(reviewHistory.userId, userId), sql`${reviewHistory.createdAt} > ${Date.now() - 7 * DAY}`));
-
-  // Estimate study time from event spread (rough: events with gaps > 30min = separate sessions)
-  const timestamps = [...events.map((e) => e.createdAt), ...reviews.map((r) => r.createdAt)].sort((a, b) => a - b);
-  let totalMinutes = 0;
-  let sessionStart = timestamps[0] ?? Date.now();
-  for (let i = 1; i < timestamps.length; i++) {
-    const gap = timestamps[i] - timestamps[i - 1];
-    if (gap > 30 * 60_000) {
-      totalMinutes += Math.min(120, (timestamps[i - 1] - sessionStart) / 60_000 + 5);
-      sessionStart = timestamps[i];
-    }
-  }
-  if (timestamps.length > 0) {
-    totalMinutes += Math.min(120, (timestamps[timestamps.length - 1] - sessionStart) / 60_000 + 5);
-  }
-  const hours = Math.max(0.5, totalMinutes / 60);
-
-  const meaningful = events.filter((e) =>
-    ["retrieval_success", "generation_pass", "context_transfer", "speaking_use", "ielts_use"].includes(e.type)
-  ).length;
-  const transfers = events.filter((e) => e.type === "context_transfer" || e.type === "speaking_use").length;
-  const retrievals = reviews.filter((r) => r.correct === 1).length;
-
-  const errorRows = await db.select().from(errors).where(eq(errors.userId, userId));
-  const resolved = errorRows.filter((e) => e.status === "resolved" || e.correctedCount > 0).length;
-  const errorResolutionRate = errorRows.length ? Math.round((resolved / errorRows.length) * 100) : 0;
-
-  const eventsPerHour = Math.round(meaningful / hours);
-  const retrievalPerHour = Math.round(retrievals / hours);
-  const transferPerHour = Math.round(transfers / hours);
-
-  const composite = eventsPerHour * 2 + transferPerHour * 3 + (errorResolutionRate / 10);
-  const rating = composite > 30 ? "high" : composite > 12 ? "medium" : "low";
-
-  return {
-    eventsPerHour,
-    retrievalPerHour,
-    transferPerHour,
-    errorResolutionRate,
-    rating,
-    detail: `${meaningful} meaningful events / ${hours.toFixed(1)}h = ${eventsPerHour}/hr. ${retrievals} successful retrievals. ${transfers} transfers. ${errorResolutionRate}% error resolution rate.`,
-  };
 }

@@ -8,7 +8,7 @@ import { and, desc, eq, gte } from "drizzle-orm";
 import { db } from "@/db";
 import {
   chunkEvents, chunks as chunksT, contentHistory, errors as errorsT,
-  ieltsAttempts, ieltsTasks, reviewHistory, retrievalItems, wrongPracticeLog,
+  ieltsAttempts, ieltsTasks, reviewHistory, wrongPracticeLog,
 } from "@/db/schema";
 import { buildLearningMemory, type Insight, type StrengthenedItem } from "./learning-memory";
 import { generateReviewQueue, getReviewBalance } from "./retention";

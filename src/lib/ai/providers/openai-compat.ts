@@ -1,11 +1,4 @@
 import {
-  PARAPHRASE_PROMPT,
-  RETRIEVAL_PROMPT,
-  SENTENCE_PROMPT,
-  SPEAKING_PROMPT,
-  TUTOR_PROMPT,
-  WORD_PROMPT,
-  WRITING_PROMPT,
   paraphraseSchema,
   retrievalSchema,
   sentenceSchema,
@@ -16,7 +9,6 @@ import {
   drillSchema,
   contentLevelSchema,
   cetWritingFeedbackSchema,
-  DRILL_PROMPT,
 } from "@/lib/ai/tasks";
 import type { AIProvider, ContentLevelInput, ContentLevelResult } from "@/lib/ai/provider";
 import type { DrillSet, ParaphraseFeedback, RetrievalGrade, SentenceAnalysis, SpeakingFeedback, TutorReply, WordAnalysis, WritingFeedback } from "@/lib/types";

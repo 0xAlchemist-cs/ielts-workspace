@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
 import { addErrorAction, toggleErrorAction } from "@/app/actions";
 import { Badge, Card, EmptyState, btn, inputCls } from "@/components/ui";
 import { toast } from "@/components/motion";
 import { T } from "@/components/i18n";
 import { AskTutor } from "@/components/ask-tutor";
-import type { ErrorCategory } from "@/lib/types";
+import type { ErrorCategory, ErrorStatus } from "@/lib/types";
 
 interface ErrorItem {
   id: number;
@@ -17,8 +17,17 @@ interface ErrorItem {
   explanation: string;
   occurrenceCount: number;
   source: string;
-  status: string;
+  status: ErrorStatus;
 }
+
+/** Error lifecycle: active → improving (1 correct review) → stable (2) →
+ *  resolved (3). A fresh occurrence sends it back to active. */
+const LIFECYCLE: Record<ErrorStatus, { tone: "danger" | "warn" | "success"; en: string; zh: string }> = {
+  active: { tone: "danger", en: "UNSTABLE", zh: "不稳定" },
+  improving: { tone: "warn", en: "IMPROVING", zh: "改善中" },
+  stable: { tone: "success", en: "STABLE", zh: "渐稳" },
+  resolved: { tone: "success", en: "RESOLVED", zh: "已解决" },
+};
 
 const CATEGORIES: { value: ErrorCategory; label: string; tone: "danger" | "warn" | "accent" | "purple" | "neutral" }[] = [
   { value: "grammar", label: "Grammar", tone: "danger" },
@@ -35,7 +44,9 @@ export function ErrorBankView({ errors }: { errors: ErrorItem[] }) {
   const [tutorOpen, setTutorOpen] = useState(false);
   const [tutorQuestion, setTutorQuestion] = useState("");
 
-  const active = rows.filter((r) => r.status === "active");
+  // live = not resolved: improving/stable mistakes are on their way out but
+  // still open, so they stay listed (and counted for revenge practice)
+  const active = rows.filter((r) => r.status !== "resolved");
   const resolved = rows.filter((r) => r.status === "resolved");
 
   return (
@@ -192,8 +203,8 @@ function ErrorRow({ e, onToggle, onAskTutor }: { e: ErrorItem; onToggle: () => v
           <span className="text-ink-3 line-through">{e.wrongForm}</span>
           <span className="text-ink-3">→</span>
           <span className="font-semibold text-ink">{e.correctForm}</span>
-          <Badge tone={e.status === "improving" ? "warn" : "danger"}>
-            {e.status === "improving" ? <T en="IMPROVING" zh="改善中" /> : <T en="UNSTABLE" zh="不稳定" />}
+          <Badge tone={LIFECYCLE[e.status].tone}>
+            <T en={LIFECYCLE[e.status].en} zh={LIFECYCLE[e.status].zh} />
           </Badge>
         </div>
         <div className="flex items-center gap-2.5">

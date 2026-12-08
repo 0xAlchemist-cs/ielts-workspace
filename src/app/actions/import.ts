@@ -4,43 +4,15 @@
  *  module re-exports these unchanged — UI call sites keep working. */
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import {
-  learningProfiles,
-  users,
-  writingAttempts,
-  speakingAttempts,
-  contents,
-  sentences as sentencesT,
-  grammarPatterns,
-  externalSessions,
-  appConfig,
-  retrievalItems,
-} from "@/db/schema";
-import { getActiveExam, getCurrentUser, setActiveExam } from "@/server/current-user";
-import { isExamProfile } from "@/lib/exam-profiles";
-import { generateTodayMission, getTodayMission, markStepDone, toggleTodayLite } from "@/server/services/mission";
-import { contentFingerprint, legacyContentFingerprint, markContentCompleted, markContentUsed } from "@/server/services/content-selection";
-import { analyzeContent } from "@/server/services/content-analysis";
-import { recordEvent } from "@/server/services/progress";
-import {
-  addError,
-  saveCorpusChunk,
-  saveCustomChunk,
-  saveUserSentence,
-  saveVocabulary,
-  toggleErrorStatus,
-} from "@/server/services/bank";
+import { contents, sentences as sentencesT } from "@/db/schema";
+import { getCurrentUser } from "@/server/current-user";
+import { contentFingerprint, legacyContentFingerprint } from "@/server/services/content-selection";
 import { contentTokens, splitSentences, tokenizeWords } from "@/lib/text";
 import { wordRanksFor } from "@/server/services/dictionary";
-import { logChunkEvent } from "@/server/services/events";
-import { ensureRetrievalItem } from "@/server/services/retrieval";
-import { ieltsQuestionFor, transferPromptFor } from "@/lib/banks";
-import { getAIProviderStatus, invalidateAIConfigCache, loadAIProviderConfig } from "@/lib/ai";
-import { checkPublicHttpUrl, fetchPublicPage } from "@/lib/url-guard";
-import type { CEFR, ErrorCategory } from "@/lib/types";
+import { fetchPublicPage } from "@/lib/url-guard";
+import type { CEFR } from "@/lib/types";
 
 function extractReadable(html: string): { title: string; text: string } {
   const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);

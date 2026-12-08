@@ -1,6 +1,5 @@
-import { and, desc, eq, gte } from "drizzle-orm";
-import { db } from "@/db";
-import { chunkEvents, chunks as chunksT, errors as errorsT, reviewHistory, retrievalItems } from "@/db/schema";
+import type { RetrievalItem } from "@/db/schema";
+import { asLearner, type LearnerRef } from "@/server/services/learner";
 
 /* ── Personal Learning Memory (V11) — derived, evidence-backed, human ───────
  * No new tables: everything computes from existing evidence on demand. Every
@@ -79,18 +78,26 @@ function mkInsight(
 }
 
 /** Build the learner-readable memory from real evidence. */
-export async function buildLearningMemory(userId: number): Promise<LearningMemory> {
+export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemory> {
+  const L = asLearner(ref);
   const now = Date.now();
-  const [items, history, errorRows, events, chunkTexts] = await Promise.all([
-    db.select().from(retrievalItems).where(eq(retrievalItems.userId, userId)),
-    db.select().from(reviewHistory).where(eq(reviewHistory.userId, userId)).orderBy(desc(reviewHistory.createdAt)).limit(500),
-    db.select().from(errorsT).where(and(eq(errorsT.userId, userId), eq(errorsT.status, "active"))),
-    db.select().from(chunkEvents).where(and(eq(chunkEvents.userId, userId), gte(chunkEvents.createdAt, now - 30 * DAY))),
-    db.select({ id: chunksT.id, text: chunksT.text }).from(chunksT).where(eq(chunksT.userId, userId)),
+  const [items, history, allErrors, events, chunkTexts] = await Promise.all([
+    L.items(),
+    L.latestReviews(500),
+    L.errors(),
+    L.events(),
+    L.chunks(),
   ]);
+  // Challenges are the mistakes STILL failing — an improving/stable error is
+  // on its way out and shows up under improvements instead. Id order keeps
+  // the first-seen category order the old (user_id, status) scan produced.
+  const errorRows = allErrors.filter((e) => e.status === "active").sort((a, b) => a.id - b.id);
+  const events30 = events.filter((e) => e.createdAt >= now - 30 * DAY);
 
   const textById = new Map(chunkTexts.map((c) => [c.id, c.text]));
+  const itemById = new Map(items.map((i) => [i.id, i]));
   const chunkItems = items.filter((i) => i.itemType === "chunk");
+  const chunkItemByChunk = new Map(chunkItems.map((i) => [i.itemId, i]));
   const historyByItem = new Map<number, typeof history>();
   for (const h of history) {
     const arr = historyByItem.get(h.retrievalItemId) ?? [];
@@ -98,7 +105,6 @@ export async function buildLearningMemory(userId: number): Promise<LearningMemor
     historyByItem.set(h.retrievalItemId, arr);
   }
 
-  const totalAttempts = history.length + items.reduce((a, i) => a + 0, 0);
   const memory: LearningMemory = {
     enoughEvidence: history.length >= 6 || items.length >= 8,
     challenges: [],
@@ -200,7 +206,7 @@ export async function buildLearningMemory(userId: number): Promise<LearningMemor
           { en: `Earlier attempts: ${Math.round(before * 100)}% correct (${early.length}); recent: ${Math.round(after * 100)}% (${late.length}).`, zh: `早期正确率 ${Math.round(before * 100)}%（${early.length} 次）；近期 ${Math.round(after * 100)}%（${late.length} 次）。` },
           late.slice(0, 4).map((h) => ({
             when: h.createdAt,
-            item: historyItemText(h, chunkItems, textById),
+            item: historyItemText(h, itemById, textById),
             activity: { en: "recall practice", zh: "回忆练习" },
             result: h.correct ? { en: "recalled", zh: "回忆成功" } : { en: "missed", zh: "未想起" },
           })),
@@ -211,7 +217,7 @@ export async function buildLearningMemory(userId: number): Promise<LearningMemor
   }
   // errors recovering: ≥3 recent successful attempts on a previously-failing item
   for (const [itemId, rows] of historyByItem) {
-    const item = items.find((i) => i.id === itemId);
+    const item = itemById.get(itemId);
     if (!item || item.itemType !== "error") continue;
     const recent3 = rows.slice(0, 3);
     if (recent3.length === 3 && recent3.every((h) => h.correct) && (item.failCount ?? 0) >= 2) {
@@ -276,9 +282,9 @@ export async function buildLearningMemory(userId: number): Promise<LearningMemor
   /* ── Patterns (thresholds enforced; absent evidence → absent pattern) ──── */
   // P1: writing use followed by successful retrieval (≥3 distinct items)
   const writtenThenOk: number[] = [];
-  for (const ev of events) {
+  for (const ev of events30) {
     if (ev.type !== "generation_pass" && ev.type !== "ielts_use") continue;
-    const item = chunkItems.find((i) => i.itemId === ev.chunkId);
+    const item = chunkItemByChunk.get(ev.chunkId);
     if (!item) continue;
     const later = historyByItem
       .get(item.id)
@@ -359,7 +365,7 @@ export async function buildLearningMemory(userId: number): Promise<LearningMemor
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5)
     .map(([id, n]) => {
-      const item = items.find((i) => i.id === id);
+      const item = itemById.get(id);
       const text = item ? textById.get(item.itemId) : undefined;
       if (!text) return null;
       const contexts = item?.learningState?.contexts ?? [];
@@ -376,7 +382,7 @@ export async function buildLearningMemory(userId: number): Promise<LearningMemor
   /* ── Timeline: meaningful changes this week (story, not clicks) ────────── */
   const weekAgo = now - 7 * DAY;
   const learnedThisWeek = chunkTexts.filter((c) => {
-    const item = chunkItems.find((i) => i.itemId === c.id);
+    const item = chunkItemByChunk.get(c.id);
     return item && item.createdAt >= weekAgo;
   });
   const recalledThisWeek = [...recentOk.values()].reduce((a, b) => a + b, 0);
@@ -403,7 +409,7 @@ export async function buildLearningMemory(userId: number): Promise<LearningMemor
   return memory;
 }
 
-function historyItemText(h: { retrievalItemId: number }, chunkItems: { id: number; itemId: number }[], textById: Map<number, string>): string {
-  const item = chunkItems.find((i) => i.id === h.retrievalItemId);
+function historyItemText(h: { retrievalItemId: number }, itemById: Map<number, RetrievalItem>, textById: Map<number, string>): string {
+  const item = itemById.get(h.retrievalItemId);
   return (item && textById.get(item.itemId)) ?? "expression";
 }

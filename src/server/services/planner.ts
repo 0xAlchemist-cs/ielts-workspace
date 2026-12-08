@@ -1,6 +1,4 @@
-import { and, eq, lte, sql, gte } from "drizzle-orm";
-import { db } from "@/db";
-import { learningProfiles, retrievalItems, reviewHistory } from "@/db/schema";
+import { asLearner, type LearnerRef } from "@/server/services/learner";
 
 /* ── V10 Adaptive Planner — one quiet layer above the existing engines ──────
  * It does NOT schedule anything itself: intervals stay in the SM-2/retention
@@ -137,49 +135,21 @@ export function projectTomorrow(input: {
 }
 
 /** Read memory pressure from real evidence (no inputs from the UI). */
-export async function readMemoryPressure(userId: number): Promise<{ pressure: MemoryPressure; dailyMinutes: number }> {
+export async function readMemoryPressure(ref: LearnerRef): Promise<{ pressure: MemoryPressure; dailyMinutes: number }> {
+  const L = asLearner(ref);
   const now = Date.now();
-  const [[dueRow], [riskRow], [failRow], [profile], lastStudy] = await Promise.all([
-    db
-      .select({ n: sql<number>`count(*)` })
-      .from(retrievalItems)
-      .where(and(eq(retrievalItems.userId, userId), lte(retrievalItems.dueAt, now + DAY))),
-    db
-      .select({ n: sql<number>`count(*)` })
-      .from(retrievalItems)
-      .where(and(eq(retrievalItems.userId, userId), eq(retrievalItems.forgettingDetected, 1))),
-    db
-      .select({ n: sql<number>`count(*)` })
-      .from(reviewHistory)
-      .where(
-        and(
-          eq(reviewHistory.userId, userId),
-          eq(reviewHistory.correct, 0),
-          gte(reviewHistory.createdAt, now - 7 * DAY),
-        ),
-      ),
-    db
-      .select({ dailyMinutes: learningProfiles.dailyMinutes })
-      .from(learningProfiles)
-      .where(eq(learningProfiles.userId, userId))
-      .limit(1),
-    db
-      .select({ t: sql<number>`max(${reviewHistory.createdAt})` })
-      .from(reviewHistory)
-      .where(eq(reviewHistory.userId, userId)),
+  const [items, reviews, profile, lastStudyAt] = await Promise.all([
+    L.items(),
+    L.reviews(now - 7 * DAY),
+    L.profile(),
+    L.lastReviewAt(),
   ]);
-
-  const lastStudyAt = lastStudy[0]?.t ?? null;
-  const daysSinceLastStudy = lastStudyAt
-    ? Math.floor((now - lastStudyAt) / DAY)
-    : null;
-
   return {
     pressure: {
-      dueCount: dueRow?.n ?? 0,
-      atRiskCount: riskRow?.n ?? 0,
-      recentFailures: failRow?.n ?? 0,
-      daysSinceLastStudy: daysSinceLastStudy === null ? null : daysSinceLastStudy,
+      dueCount: items.filter((i) => i.dueAt <= now + DAY).length,
+      atRiskCount: items.filter((i) => i.forgettingDetected === 1).length,
+      recentFailures: reviews.filter((r) => r.correct === 0).length,
+      daysSinceLastStudy: lastStudyAt === null ? null : Math.floor((now - lastStudyAt) / DAY),
     },
     dailyMinutes: profile?.dailyMinutes ?? 45,
   };
@@ -188,13 +158,14 @@ export async function readMemoryPressure(userId: number): Promise<{ pressure: Me
 /** Full plan assembly — one call for the mission generator and the UI.
  * V11: when learning memory shows a supported pattern, the plan's why-line
  * says so (budget numbers stay evidence-driven exactly as in V10). */
-export async function buildDailyPlan(userId: number): Promise<{ budget: TimeBudget; tomorrow: TomorrowProjection }> {
-  const { pressure, dailyMinutes } = await readMemoryPressure(userId);
+export async function buildDailyPlan(ref: LearnerRef): Promise<{ budget: TimeBudget; tomorrow: TomorrowProjection }> {
+  const L = asLearner(ref);
+  const { pressure, dailyMinutes } = await readMemoryPressure(L);
   let budget = allocateBudget(dailyMinutes, pressure);
 
   try {
     const { buildLearningMemory } = await import("@/server/services/learning-memory");
-    const memory = await buildLearningMemory(userId);
+    const memory = await buildLearningMemory(L);
     if (memory.patterns.some((p) => p.patternId === "fade_after_gap")) {
       budget = {
         ...budget,
@@ -217,19 +188,9 @@ export async function buildDailyPlan(userId: number): Promise<{ budget: TimeBudg
   const from = t0.getTime() + 2 * DAY; // the day after tomorrow's window is
   const to = from + DAY; // what "clean completion" leaves behind…
 
-  const [row] = await db
-    .select({ n: sql<number>`count(*)` })
-    .from(retrievalItems)
-    .where(
-      and(
-        eq(retrievalItems.userId, userId),
-        gte(retrievalItems.dueAt, from),
-        lte(retrievalItems.dueAt, to),
-      ),
-    );
-
+  const items = await L.items(); // already loaded by the pressure read above
   const tomorrow = projectTomorrow({
-    dueTomorrowCount: row?.n ?? 0,
+    dueTomorrowCount: items.filter((i) => i.dueAt >= from && i.dueAt <= to).length,
     // at-risk + recently-failed items practiced today would reset to 1-day
     todayRiskCount: Math.min(pressure.atRiskCount + pressure.recentFailures, budget.reviewCount),
   });

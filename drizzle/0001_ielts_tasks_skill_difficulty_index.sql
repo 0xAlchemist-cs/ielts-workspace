@@ -1,0 +1,1 @@
+CREATE INDEX IF NOT EXISTS `idx_ielts_tasks_skill_difficulty` ON `ielts_tasks` (`skill`,`difficulty`);

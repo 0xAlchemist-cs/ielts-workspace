@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, eq, gte, lte } from "drizzle-orm";
 import { ArrowRight, Check } from "lucide-react";
 import { db } from "@/db";
 import { chunkEvents as chunkEventsT, retrievalItems, reviewHistory as reviewHistoryT, vocabularies as vocabT } from "@/db/schema";
@@ -10,6 +10,7 @@ import { getDashboardStats, getTodayEvidence, getReturningToday } from "@/server
 import { projectTomorrow, readMemoryPressure } from "@/server/services/planner";
 import { buildSessionPlan } from "@/server/services/session-plan";
 import { getTodaysExpression } from "@/server/services/todays-expression";
+import { learner } from "@/server/services/learner";
 import { T } from "@/components/i18n";
 import { ExpressionAudio } from "@/components/expression-audio";
 import { examConfig } from "@/lib/exam-profiles";
@@ -35,20 +36,27 @@ export default async function HomePage() {
   const userId = cu.user.id;
   const mission = await getOrCreateTodayMission(userId);
   const plan = mission.plan as MissionPlan;
-  const [stats, evidence, returning, expr, histEv, histRh, histVocab] = await Promise.all([
-    getDashboardStats(userId, cu.profile.ieltsOverall),
+  // one Learner pass for everything rendered after the mission exists
+  const L = learner(userId);
+  // beginner = no learning history AND hasn't seen the tour (tour completion
+  // sets the tour_done cookie via completeTourAction). Once the tour is done
+  // the three history probes are not needed at all.
+  const tourDone = (await cookies()).get("tour_done")?.value === "1";
+  const hasHistory = tourDone
+    ? Promise.resolve(true)
+    : Promise.all([
+        db.select({ id: chunkEventsT.id }).from(chunkEventsT).where(eq(chunkEventsT.userId, userId)).limit(1),
+        db.select({ id: reviewHistoryT.id }).from(reviewHistoryT).where(eq(reviewHistoryT.userId, userId)).limit(1),
+        db.select({ id: vocabT.id }).from(vocabT).where(eq(vocabT.userId, userId)).limit(1),
+      ]).then((probes) => probes.some((rows) => rows.length > 0));
+  const [stats, evidence, returning, expr, isBeginner] = await Promise.all([
+    getDashboardStats(L, cu.profile.ieltsOverall),
     getTodayEvidence(userId),
     getReturningToday(userId),
-    getTodaysExpression(userId),
-    db.select({ n: sql<number>`count(*)` }).from(chunkEventsT).where(eq(chunkEventsT.userId, userId)),
-    db.select({ n: sql<number>`count(*)` }).from(reviewHistoryT).where(eq(reviewHistoryT.userId, userId)),
-    db.select({ n: sql<number>`count(*)` }).from(vocabT).where(eq(vocabT.userId, userId)),
+    getTodaysExpression(L),
+    hasHistory.then((any) => !any),
   ]);
   const bilingual = (cu.profile.immersionLevel ?? 1) <= 2;
-  // beginner = no learning history AND hasn't seen the tour (tour completion
-  // sets the tour_done cookie via completeTourAction)
-  const tourDone = (await cookies()).get("tour_done")?.value === "1";
-  const isBeginner = !tourDone && histEv[0].n === 0 && histRh[0].n === 0 && histVocab[0].n === 0;
   const g = greeting();
 
   /* ── Beginner: one card, one button — the loop is taught at /welcome ──── */
@@ -158,7 +166,7 @@ export default async function HomePage() {
       .select({ dueAt: retrievalItems.dueAt })
       .from(retrievalItems)
       .where(and(eq(retrievalItems.userId, userId), gte(retrievalItems.dueAt, from), lte(retrievalItems.dueAt, to)));
-    const { pressure } = await readMemoryPressure(userId);
+    const { pressure } = await readMemoryPressure(L);
     const tomorrow = projectTomorrow({
       dueTomorrowCount: dueRows.length,
       todayRiskCount: Math.min(pressure.atRiskCount + pressure.recentFailures, 12),

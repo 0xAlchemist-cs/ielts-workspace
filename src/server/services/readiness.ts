@@ -1,15 +1,10 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import {
-  contentHistory,
-  externalSessions,
-  ieltsAttempts,
-  learningProfiles,
-  speakingAttempts,
-  writingAttempts,
-} from "@/db/schema";
+import { externalSessions, ieltsAttempts, learningProfiles, writingAttempts } from "@/db/schema";
 import type { ExamProfile } from "@/lib/exam-profiles";
 import { attemptBandEvidence } from "@/lib/evidence";
+import { gapToTarget, sortSkillsByPriority } from "@/lib/goal-plan-math";
+import { asLearner, type LearnerRef } from "@/server/services/learner";
 import type { ReadinessState, ReadinessSnapshot, SkillReadiness } from "@/lib/readiness-types";
 
 export type { ReadinessState, ReadinessSnapshot, SkillReadiness };
@@ -55,26 +50,20 @@ function bandWhy(mean: number, target: number, count: number, state: ReadinessSt
   };
 }
 
-export async function buildReadiness(userId: number, exam: ExamProfile): Promise<ReadinessSnapshot> {
-  const [profile] = await db
-    .select({ targetBand: learningProfiles.targetBand })
-    .from(learningProfiles)
-    .where(eq(learningProfiles.userId, userId))
-    .limit(1);
-  const targetBand = profile?.targetBand ?? null;
+export async function buildReadiness(ref: LearnerRef, exam: ExamProfile): Promise<ReadinessSnapshot> {
+  const L = asLearner(ref);
+  const userId = L.userId;
+  const targetBand = (await L.profile())?.targetBand ?? null;
 
   const snapshot: ReadinessSnapshot = { exam, targetBand, skills: [], topGap: null };
+  // CET objective accuracy per skill — the CET "gap" for the topGap pick below
+  const cetAccuracy = new Map<string, number>();
 
   if (exam === "ielts") {
     // ── Writing: AI-banded attempts ─────────────────────────────────────
-    const writes = await db
-      .select({ feedback: writingAttempts.feedback, scores: writingAttempts.ieltsScores })
-      .from(writingAttempts)
-      .where(eq(writingAttempts.userId, userId))
-      .orderBy(desc(writingAttempts.createdAt))
-      .limit(10);
+    const writes = await L.latestAttempts("writing");
     const writeBands = writes
-      .map((w) => bandOf(w))
+      .map((w) => bandOf({ feedback: w.feedback, scores: w.ieltsScores }))
       .filter((b): b is number => typeof b === "number" && b > 0);
     const wState: ReadinessState =
       writeBands.length === 0 ? "none"
@@ -127,11 +116,9 @@ export async function buildReadiness(userId: number, exam: ExamProfile): Promise
     }
 
     // ── Speaking: AI-banded attempts + logged external sessions ──────────
-    const speaks = await db
-      .select({ feedback: speakingAttempts.feedback, scores: speakingAttempts.ieltsScores })
-      .from(speakingAttempts)
-      .where(eq(speakingAttempts.userId, userId))
-      .limit(10);
+    // the NEWEST attempts (the old query had no ORDER BY, so a learner with
+    // more than ten was graded on their oldest ten)
+    const speaks = await L.latestAttempts("speaking");
     // external sessions carry their own skill tag — only speaking-skill
     // sessions are speaking evidence (P2 fix: they all used to count here)
     const extSessions = await db
@@ -139,7 +126,7 @@ export async function buildReadiness(userId: number, exam: ExamProfile): Promise
       .from(externalSessions)
       .where(and(eq(externalSessions.userId, userId), eq(externalSessions.skill, "speaking")));
     const speakBands = speaks
-      .map((s) => bandOf(s))
+      .map((s) => bandOf({ feedback: s.feedback, scores: s.ieltsScores }))
       .filter((b): b is number => typeof b === "number" && b > 0);
     const extCount = extSessions[0]?.n ?? 0;
     const totalSpeak = speakBands.length + extCount;
@@ -163,10 +150,7 @@ export async function buildReadiness(userId: number, exam: ExamProfile): Promise
     });
   } else {
     // ── CET-4/6: honest session-count states only (no score model) ──────
-    const history = await db
-      .select({ skill: contentHistory.skill })
-      .from(contentHistory)
-      .where(eq(contentHistory.userId, userId));
+    const history = await L.contentHistory();
     const counts: Record<string, number> = {};
     for (const h of history) counts[h.skill] = (counts[h.skill] ?? 0) + 1;
     const writes = await db
@@ -205,6 +189,7 @@ export async function buildReadiness(userId: number, exam: ExamProfile): Promise
       let why: { en: string; zh: string };
       if (hasObjective && cetAgg.attempts >= 3) {
         const acc = cetAgg.correct / cetAgg.total;
+        cetAccuracy.set(skill, acc);
         state = acc >= 0.7 ? "on_track" : acc <= 0.5 ? "needs_work" : "building";
         why = {
           en: `${cetAgg.correct}/${cetAgg.total} correct across ${cetAgg.attempts} practice task${cetAgg.attempts > 1 ? "s" : ""} — practice performance, not an official score.`,
@@ -230,13 +215,26 @@ export async function buildReadiness(userId: number, exam: ExamProfile): Promise
     }
   }
 
-  // ── topGap: the largest evidence-backed gap (planner input) ────────────
-  const gapOrder: Record<ReadinessState, number> = { needs_work: 3, none: 0, building: 1, on_track: 0, strong: 0 };
-  const gaps = snapshot.skills.filter((s) => s.state === "needs_work" && s.evidenceCount >= 3);
-  if (gaps.length > 0) {
-    const top = gaps.sort((a, b) => gapOrder[b.state] - gapOrder[a.state] || a.evidenceCount - b.evidenceCount)[0];
-    snapshot.topGap = { skill: top.skill, label: top.label };
-  }
+  // ── topGap: the LARGEST evidence-backed gap (planner input) ────────────
+  // A "needs_work" skill with ≥3 graded samples is a measured gap. It used to
+  // be sorted by sample count ascending — "largest gap" in the comment, the
+  // skill with the FEWEST samples in the code. The distance to the target
+  // decides now: bands for IELTS, objective accuracy for CET.
+  const gaps = snapshot.skills
+    .filter((s) => s.state === "needs_work" && s.evidenceCount >= 3)
+    .map((s) => {
+      const accuracy = cetAccuracy.get(s.skill);
+      return {
+        state: s.state,
+        skill: s.skill,
+        label: s.label,
+        gap: s.meanBand != null
+          ? gapToTarget(s.meanBand, targetBand ?? 6.5)
+          : accuracy == null ? null : Math.round((1 - accuracy) * 10) / 10,
+      };
+    });
+  const top = sortSkillsByPriority(gaps)[0];
+  if (top) snapshot.topGap = { skill: top.skill, label: top.label };
   return snapshot;
 }
 

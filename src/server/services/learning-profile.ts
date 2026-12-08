@@ -1,9 +1,11 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { errors, reviewHistory, retrievalItems, chunkEvents, chunks, vocabularies, speakingAttempts, writingAttempts, listeningMisses, learningProfiles, contentHistory } from "@/db/schema";
-import type { ErrorCategory, ErrorStatus, ModuleContext } from "@/lib/types";
+import { contentHistory, errors } from "@/db/schema";
+import type { ErrorCategory, ErrorStatus } from "@/lib/types";
 import { plural } from "@/lib/plural";
 import { isMockFeedback } from "@/lib/evidence";
+import { nextErrorStreak } from "@/lib/error-lifecycle";
+import { asLearner, type LearnerRef } from "@/server/services/learner";
 
 /* ── Error Pattern Detection ────────────────────────────────────────────────
  * Groups isolated errors into recurring patterns. "interested on" ×3 isn't
@@ -21,16 +23,11 @@ export interface ErrorPattern {
 }
 
 /** Detect recurring error patterns from the user's error bank. */
-export async function detectErrorPatterns(userId: number): Promise<ErrorPattern[]> {
-  const rows = await db
-    .select()
-    .from(errors)
-    .where(eq(errors.userId, userId))
-    .orderBy(desc(errors.occurrenceCount));
+export async function detectErrorPatterns(ref: LearnerRef): Promise<ErrorPattern[]> {
+  const rows = await asLearner(ref).errors();
 
   if (!rows.length) return [];
 
-  const patterns: ErrorPattern[] = [];
   const grouped = new Map<string, ErrorPattern>();
 
   for (const e of rows) {
@@ -104,7 +101,8 @@ export async function detectErrorPatterns(userId: number): Promise<ErrorPattern[
   return [...grouped.values()].sort((a, b) => b.occurrences - a.occurrences).slice(0, 8);
 }
 
-/* ── Error Lifecycle Management ──────────────────────────────────────────── */
+/* ── Error Lifecycle Management — the transition itself is pure
+ * (src/lib/error-lifecycle.ts); this applies it to one stored mistake ────── */
 
 export async function advanceErrorStatus(
   userId: number,
@@ -118,19 +116,11 @@ export async function advanceErrorStatus(
     .limit(1);
   if (!err) return;
 
-  const updates: Partial<typeof errors.$inferInsert> = { lastSeenAt: Date.now() };
-
-  if (quality === 5) {
-    updates.correctedCount = err.correctedCount + 1;
-    // Lifecycle: active → improving (1 correction) → stable (2+) → resolved (3+)
-    if (err.correctedCount + 1 >= 3) updates.status = "resolved";
-    else if (err.correctedCount + 1 >= 2) updates.status = "stable";
-    else updates.status = "improving";
-  } else if (quality === 0) {
+  const streak = nextErrorStreak(err, quality);
+  const updates: Partial<typeof errors.$inferInsert> = { lastSeenAt: Date.now(), ...streak };
+  if (quality === 0) {
     updates.failedCount = err.failedCount + 1;
     updates.occurrenceCount = err.occurrenceCount + 1;
-    // Regression: any error state goes back to active on failure
-    updates.status = "active";
   }
 
   await db.update(errors).set(updates).where(eq(errors.id, errorId));
@@ -179,37 +169,28 @@ export function isMockAttempt(row: { feedback: unknown }): boolean {
   return isMockFeedback(row.feedback);
 }
 
-export async function computeFullProfile(userId: number): Promise<FullLearningProfile> {
+export async function computeFullProfile(ref: LearnerRef): Promise<FullLearningProfile> {
   const month = Date.now() - 30 * 86_400_000;
 
-  // ── Fetch all real data ─────────────────────────────────────────────────
-  const [reviewRows, errorRows, chunkRows, vocabRows, speakRows, writeRows, listenMissRows, eventRows, listenSessionRows, retentionCheckRows] =
+  // ── Fetch all real data (one Learner pass: each table is read once no
+  //    matter how many engines on the page ask for it) ────────────────────
+  const L = asLearner(ref);
+  const [reviewRows, chunkRows, vocabRows, speakRows, writeRows, listenMissRows, eventRows, listenSessionRows, retainedIds] =
     await Promise.all([
-      db.select().from(reviewHistory).where(and(eq(reviewHistory.userId, userId), sql`${reviewHistory.createdAt} > ${month}`)),
-      db.select().from(errors).where(eq(errors.userId, userId)),
-      db.select().from(chunks).where(eq(chunks.userId, userId)),
-      db.select().from(vocabularies).where(eq(vocabularies.userId, userId)),
-      db.select({ ieltsScores: speakingAttempts.ieltsScores, feedback: speakingAttempts.feedback, createdAt: speakingAttempts.createdAt })
-        .from(speakingAttempts).where(eq(speakingAttempts.userId, userId)).orderBy(desc(speakingAttempts.createdAt)).limit(10),
-      db.select({ ieltsScores: writingAttempts.ieltsScores, feedback: writingAttempts.feedback, createdAt: writingAttempts.createdAt })
-        .from(writingAttempts).where(eq(writingAttempts.userId, userId)).orderBy(desc(writingAttempts.createdAt)).limit(10),
-      db.select().from(listeningMisses).where(eq(listeningMisses.userId, userId)),
-      db.select().from(chunkEvents).where(eq(chunkEvents.userId, userId)),
+      L.reviews(month + 1), // createdAt > month — the whole last 30 days
+      L.chunks(),
+      L.vocab(),
+      L.latestAttempts("speaking"),
+      L.latestAttempts("writing"),
+      L.listeningMisses(),
+      L.events(),
       // engagement basis for listening: distinct listening contents actually opened
       db.select({ c: sql<number>`count(distinct ${contentHistory.contentId})` })
-        .from(contentHistory).where(and(eq(contentHistory.userId, userId), eq(contentHistory.skill, "listening"))),
+        .from(contentHistory).where(and(eq(contentHistory.userId, L.userId), eq(contentHistory.skill, "listening"))),
       // verified-retention evidence (step-07): successful retention checks
       // across real intervals, whole history — the 30-day window would hide
       // the very long-interval proof the metric is about
-      db.select({ itemId: retrievalItems.itemId })
-        .from(reviewHistory)
-        .innerJoin(retrievalItems, eq(retrievalItems.id, reviewHistory.retrievalItemId))
-        .where(and(
-          eq(reviewHistory.userId, userId),
-          eq(reviewHistory.mode, "retention_check"),
-          eq(reviewHistory.correct, 1),
-          eq(retrievalItems.itemType, "chunk"),
-        )),
+      L.retainedChunkIds(),
     ]);
   const listeningSessions = Number(listenSessionRows[0]?.c ?? 0);
 
@@ -236,7 +217,7 @@ export async function computeFullProfile(userId: number): Promise<FullLearningPr
   const transferredChunkIds = new Set(
     eventRows.filter((e) => e.type === "speaking_use" || e.type === "ielts_use").map((e) => e.chunkId),
   );
-  const retainedChunkIds = new Set(retentionCheckRows.map((r) => r.itemId));
+  const retainedChunkIds = retainedIds;
   const verifiedTransferRate = chunkRows.length
     ? Math.round((transferredChunkIds.size / chunkRows.length) * 100)
     : 0;
@@ -244,7 +225,7 @@ export async function computeFullProfile(userId: number): Promise<FullLearningPr
     ? Math.round((retainedChunkIds.size / chunkRows.length) * 100)
     : 0;
 
-  const patterns = await detectErrorPatterns(userId);
+  const patterns = await detectErrorPatterns(L);
 
   // ── Compute dimensions ───────────────────────────────────────────────────
   const overall: DimensionScore[] = [

@@ -1,5 +1,5 @@
-import { and, desc, eq, gte, isNotNull, lte, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { db, sqlite } from "@/db";
 import {
   chunkEvents,
   dailyMissions,
@@ -14,6 +14,8 @@ import {
 } from "@/db/schema";
 import { todayKey } from "@/lib/text";
 import { attemptBandEvidence } from "@/lib/evidence";
+import { computeFullProfile } from "@/server/services/learning-profile";
+import { asLearner, type LearnerRef } from "@/server/services/learner";
 import type { MissionCounters } from "@/lib/types";
 
 export type FunnelEvent = keyof MissionCounters;
@@ -29,31 +31,33 @@ const ZERO: MissionCounters = { exposure: 0, understood: 0, retrieved: 0, used: 
  *  two tabs). Retry boundary: each CALL counts once — de-duplication belongs
  *  to the calling business action (e.g. one recordEvent per graded
  *  submission). */
+// the JSON path is one bound parameter ('$.exposure' etc.) — SQLite json
+// functions accept bound paths; splicing it inside a quoted literal would
+// not produce a placeholder at all (step-08 gotcha)
+const ensureProgress = sqlite.prepare("insert or ignore into user_progress (user_id, date, metrics) values (?, ?, ?)");
+const bumpProgress = sqlite.prepare(
+  "update user_progress set metrics = json_set(metrics, ?, coalesce(json_extract(metrics, ?), 0) + ?) where user_id = ? and date = ?",
+);
+// display cache on today's mission: same atomic bump (row may not exist —
+// days without a mission simply have no cache to update)
+const bumpMission = sqlite.prepare(
+  "update daily_missions set counters = json_set(counters, ?, coalesce(json_extract(counters, ?), 0) + ?) where user_id = ? and date = ?",
+);
+
+// ONE transaction: the canonical row and its display cache are two copies of
+// the same number and can never commit apart.
+const record = sqlite.transaction((userId: number, date: string, path: string, n: number) => {
+  ensureProgress.run(userId, date, JSON.stringify(ZERO));
+  bumpProgress.run(path, path, n, userId, date);
+  bumpMission.run(path, path, n, userId, date);
+});
+
 export async function recordEvent(
   userId: number,
   event: FunnelEvent,
   n = 1,
 ): Promise<void> {
-  const date = todayKey();
-  // the JSON path is one bound parameter ('$.exposure' etc.) — SQLite json
-  // functions accept bound paths; splicing it inside a quoted literal would
-  // not produce a placeholder at all (step-08 gotcha)
-  const path = `$.${event}`;
-
-  // canonical row: ensure it exists (idempotent), then bump atomically
-  await db
-    .insert(userProgress)
-    .values({ userId, date, metrics: { ...ZERO } })
-    .onConflictDoNothing();
-  await db.run(
-    sql`update user_progress set metrics = json_set(metrics, ${path}, coalesce(json_extract(metrics, ${path}), 0) + ${n}) where user_id = ${userId} and date = ${date}`,
-  );
-
-  // display cache on today's mission: same atomic bump (row may not exist —
-  // days without a mission simply have no cache to update)
-  await db.run(
-    sql`update daily_missions set counters = json_set(counters, ${path}, coalesce(json_extract(counters, ${path}), 0) + ${n}) where user_id = ${userId} and date = ${date}`,
-  );
+  record(userId, todayKey(), `$.${event}`, n);
 }
 
 /** Rebuild today's mission counters cache from the canonical metrics row —
@@ -138,60 +142,45 @@ export interface DashboardStats {
 }
 
 export async function getDashboardStats(
-  userId: number,
+  ref: LearnerRef,
   profileIelts: number | null,
 ): Promise<DashboardStats> {
+  const L = asLearner(ref);
+  const userId = L.userId;
   const month = Date.now() - 30 * 86_400_000;
-
-  const [activeV] = await db
-    .select({ c: sql<number>`count(*)` })
-    .from(vocabularies)
-    .where(and(eq(vocabularies.userId, userId), eq(vocabularies.status, "active")));
-  const [passiveV] = await db
-    .select({ c: sql<number>`count(*)` })
-    .from(vocabularies)
-    .where(and(eq(vocabularies.userId, userId), eq(vocabularies.status, "passive")));
-  const [chunkCount] = await db
-    .select({ c: sql<number>`count(*)` })
-    .from(chunksT)
-    .where(and(eq(chunksT.userId, userId), isNotNull(chunksT.activatedAt)));
-
-  const [hist] = await db
-    .select({
-      total: sql<number>`count(*)`,
-      correct: sql<number>`sum(case when ${reviewHistory.correct} = 1 then 1 else 0 end)`,
-    })
-    .from(reviewHistory)
-    .where(and(eq(reviewHistory.userId, userId), gte(reviewHistory.createdAt, month)));
-
-  const speaking = await db
-    .select({ ieltsScores: speakingAttempts.ieltsScores, feedback: speakingAttempts.feedback })
-    .from(speakingAttempts)
-    .where(eq(speakingAttempts.userId, userId))
-    .orderBy(desc(speakingAttempts.createdAt))
-    .limit(5);
-
-  const errRows = await db
-    .select({ category: errors.category, c: sql<number>`count(*)` })
-    .from(errors)
-    .where(and(eq(errors.userId, userId), eq(errors.status, "active")))
-    .groupBy(errors.category)
-    .orderBy(desc(sql`count(*)`))
-    .limit(1);
+  // register the widest review window first, so the profile computed below
+  // narrows it in memory instead of reading review_history a second time
+  const reviewRowsP = L.reviews(month);
 
   // ── Weakest Link: multi-level drill-down from the full learning profile ──
+  // The counts below come from the rows that profile loads anyway: one read
+  // per table per pass, instead of seven aggregates over the same data.
+  const [reviewRows, vocabRows, chunkRows, speaking, fullProfile] = await Promise.all([
+    reviewRowsP,
+    L.vocab(),
+    L.chunks(),
+    L.latestAttempts("speaking"),
+    computeFullProfile(L).catch(() => null), // fallback: simple error-based detection below
+  ]);
+
+  const activeV = vocabRows.filter((v) => v.status === "active").length;
+  const passiveV = vocabRows.filter((v) => v.status === "passive").length;
+  const chunkCount = chunkRows.filter((c) => c.activatedAt !== null).length;
+  const correct = reviewRows.filter((r) => r.correct === 1).length;
+
   let weakest: DashboardStats["weakestLink"];
-  try {
-    const { computeFullProfile } = await import("@/server/services/learning-profile");
-    const fullProfile = await computeFullProfile(userId);
+  if (fullProfile) {
     weakest = {
       area: `${fullProfile.weakestLink.skill} · ${fullProfile.weakestLink.subSkill}`,
       detail: fullProfile.weakestLink.evidence,
       count: fullProfile.errorPatterns.filter((p) => p.severity === "high").length,
     };
-  } catch {
-    // Fallback to simple error-based detection if profile computation fails
-    const topErr = errRows[0];
+  } else {
+    const openByCategory = new Map<string, number>();
+    for (const e of await L.errors()) {
+      if (e.status !== "resolved") openByCategory.set(e.category, (openByCategory.get(e.category) ?? 0) + 1);
+    }
+    const topErr = [...openByCategory].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
     const listeningRows = await db
       .select({ category: sql<string>`category`, c: sql<number>`count(*)` })
       .from(sql`listening_misses`)
@@ -203,46 +192,43 @@ export async function getDashboardStats(
     if (lisTop && lisTop.c > 0) {
       weakest = { area: `listening · ${lisTop.category}`, detail: `diagnosed ${lisTop.c} times`, count: lisTop.c };
     } else if (topErr) {
-      weakest = { area: topErr.category, detail: "Your most frequent active error category", count: topErr.c };
+      weakest = { area: topErr[0], detail: "Your most frequent active error category", count: topErr[1] };
     } else {
       weakest = { area: "listening", detail: "Connected speech — words you know but can't hear", count: 0 };
     }
   }
 
-  const [daysRow] = await db
-    .select({ c: sql<number>`count(distinct ${userProgress.date})` })
-    .from(userProgress)
-    .where(eq(userProgress.userId, userId));
-
-  const [dueRow] = await db
-    .select({ c: sql<number>`count(*)` })
-    .from(retrievalItems)
-    .where(and(eq(retrievalItems.userId, userId), sql`${retrievalItems.dueAt} <= ${Date.now()}`));
-
-  const [avgStrengthRow] = await db
-    .select({ avg: sql<number>`coalesce(avg(${chunksT.retrievalStrength}), 0)` })
-    .from(chunksT)
-    .where(eq(chunksT.userId, userId));
+  const [daysRow, dueRow] = await Promise.all([
+    db
+      .select({ c: sql<number>`count(distinct ${userProgress.date})` })
+      .from(userProgress)
+      .where(eq(userProgress.userId, userId)),
+    db
+      .select({ c: sql<number>`count(*)` })
+      .from(retrievalItems)
+      .where(and(eq(retrievalItems.userId, userId), sql`${retrievalItems.dueAt} <= ${Date.now()}`)),
+  ]);
 
   // Evidence policy (step-06): the dashboard reads bands through the single
   // gate — live rows resolve via feedback.overallEstimate (legacy shape
   // fallback), mock pseudo-bands never surface. The old code read a
   // non-existent `overall` key, so real bands never showed.
   const speakingBands = speaking
+    .slice(0, 5)
     .map((s) => attemptBandEvidence({ feedback: s.feedback, scores: s.ieltsScores }))
     .filter((n): n is number => n != null);
 
   return {
-    activeVocabulary: activeV?.c ?? 0,
-    passiveVocabulary: passiveV?.c ?? 0,
-    activeChunks: chunkCount?.c ?? 0,
-    retrievalAccuracy: hist?.total ? Math.round(((hist.correct ?? 0) / hist.total) * 100) : 0,
-    averageStrength: Math.round(avgStrengthRow?.avg ?? 0),
+    activeVocabulary: activeV,
+    passiveVocabulary: passiveV,
+    activeChunks: chunkCount,
+    retrievalAccuracy: reviewRows.length ? Math.round((correct / reviewRows.length) * 100) : 0,
+    averageStrength: Math.round(chunkRows.length ? chunkRows.reduce((a, c) => a + c.retrievalStrength, 0) / chunkRows.length : 0),
     speakingBands,
     ieltsEstimated: profileIelts,
     weakestLink: weakest,
-    daysStudied: daysRow?.c ?? 0,
-    dueNow: dueRow?.c ?? 0,
+    daysStudied: daysRow[0]?.c ?? 0,
+    dueNow: dueRow[0]?.c ?? 0,
   };
 }
 

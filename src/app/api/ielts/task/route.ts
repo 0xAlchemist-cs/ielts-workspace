@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getUserIdOrNull } from "@/server/current-user";
-import { selectAdaptiveTask, evaluateAttempt, getBandGaps, seedIeltsTasks } from "@/server/services/ielts-engine";
+import { selectAdaptiveTask, evaluateAttempt } from "@/server/services/ielts-engine";
 import { badRequest, readJsonBody } from "@/lib/request";
 import type { IeltsMode } from "@/lib/types";
 
@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const mode = (url.searchParams.get("mode") === "exam" ? "exam" : "learning") as IeltsMode;
 
-  const { task, reason, targetChunks } = await selectAdaptiveTask(userId, mode);
+  const { task, reason, targetChunks } = await selectAdaptiveTask(userId);
   return NextResponse.json({ task, reason, targetChunks, mode });
 }
 

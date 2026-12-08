@@ -174,19 +174,6 @@ export interface IeltsReadiness {
   evidenceNote: string;
 }
 
-export interface WeeklyReview {
-  weekOf: string;
-  improved: { skill: string; delta: number; reason: string }[];
-  stillWeak: { skill: string; score: number; reason: string }[];
-  topErrors: string[];
-  strongestItems: string[];
-  weakestItems: string[];
-  retrievalStats: { attempts: number; accuracy: number };
-  transferStats: { attempted: number; succeeded: number };
-  ieltsChange: string;
-  nextPriority: string;
-}
-
 export type IeltsSkill = "listening" | "reading" | "speaking" | "writing";
 export type IeltsMode = "learning" | "exam";
 export type IeltsTaskType =
@@ -272,14 +259,6 @@ export interface MissionRationale {
   urgentItems: string[];
   /** V10 planner: one data-backed line about today's balance + mode */
   planWhy?: { mode: string; en: string; zh: string };
-}
-
-export interface MissionOutcome {
-  completedAt: number;
-  improvements: string[];
-  needsAttention: string[];
-  metricsBefore: { retrievalAccuracy: number; activeChunks: number; errorCount: number };
-  metricsAfter: { retrievalAccuracy: number; activeChunks: number; errorCount: number };
 }
 
 export interface MissionPlan {

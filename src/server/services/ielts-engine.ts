@@ -1,11 +1,14 @@
-import { and, desc, eq, lte, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { ieltsTasks, ieltsAttempts, ieltsSkillProfiles, chunks, errors, retrievalItems, reviewHistory } from "@/db/schema";
+import { ieltsTasks, ieltsAttempts, ieltsSkillProfiles, chunks } from "@/db/schema";
 import { CHUNK_DETECT } from "@/lib/chunk-detect";
-import { computeFullProfile, detectErrorPatterns } from "@/server/services/learning-profile";
+import { difficultyFor, pickIeltsTask, chooseFocus, rankByNeed } from "@/lib/focus-policy";
+import { todayKey } from "@/lib/text";
+import { computeFullProfile } from "@/server/services/learning-profile";
+import { learner } from "@/server/services/learner";
 import { addError } from "@/server/services/bank";
 import { markChunkActivated, logChunkEvent } from "@/server/services/events";
-import type { IeltsSkill, IeltsTask, IeltsAttempt, IeltsMode, BandGap, IeltsSkillProfile } from "@/lib/types";
+import type { IeltsSkill, IeltsTask, IeltsMode, BandGap } from "@/lib/types";
 
 /* ── IELTS Engine: measurement + transfer layer ────────────────────────────
  * Reads the learning system (Profile, Errors, Retrieval) to decide which
@@ -109,85 +112,90 @@ export async function seedIeltsTasks(): Promise<void> {
   }
 }
 
+/* Learning states of a chunk item that count as "ready for transfer". */
+const TRANSFER_READY: ReadonlySet<string> = new Set(["retrieval", "usage", "transfer"]);
+const TRANSFER_TARGETS = 4;
+/** How far back "practised recently" reaches when picking a task. */
+const RECENT_ATTEMPTS = 20;
+const NO_SKILLS: ReadonlySet<string> = new Set();
+
 /** Adaptive task selection: reads the entire learning system to decide
- *  which IELTS task the user should do NOW. */
+ *  which IELTS task the user should do NOW.
+ *
+ *  Same focus policy as the daily mission (which skill leads, and the next
+ *  one in need — never a fixed rotation — when this skill was just
+ *  practised); the task itself is the hardest the learner's level allows and
+ *  the one practised longest ago. There is no mode parameter on purpose: exam
+ *  and learning mode select the same way (no rule tells them apart yet), so
+ *  the route's `mode` only travels back to the client. */
 export async function selectAdaptiveTask(
   userId: number,
-  mode: IeltsMode = "learning",
 ): Promise<{ task: IeltsTask | null; reason: string; targetChunks: string[] }> {
   await seedIeltsTasks();
+  const L = learner(userId);
 
-  const [fullProfile, errorPatterns, recentAttempts] = await Promise.all([
-    computeFullProfile(userId),
-    detectErrorPatterns(userId),
-    db.select().from(ieltsAttempts)
+  const [fullProfile, recent, items, chunkRows] = await Promise.all([
+    computeFullProfile(L),
+    // newest attempts with their task's skill — the last skill practised
+    // and each task's most recent attempt, in one read
+    db.select({ taskId: ieltsAttempts.taskId, skill: ieltsTasks.skill, createdAt: ieltsAttempts.createdAt })
+      .from(ieltsAttempts)
+      .innerJoin(ieltsTasks, eq(ieltsTasks.id, ieltsAttempts.taskId))
       .where(eq(ieltsAttempts.userId, userId))
       .orderBy(desc(ieltsAttempts.createdAt))
-      .limit(5),
+      .limit(RECENT_ATTEMPTS),
+    L.items(),
+    L.chunks(),
   ]);
 
-  // Find target chunks needing transfer (at retrieval/usage state)
-  const dueItems = await db.select().from(retrievalItems)
-    .where(and(eq(retrievalItems.userId, userId), eq(retrievalItems.itemType, "chunk")))
-    .limit(20);
-  const chunkRows = await db.select().from(chunks).where(eq(chunks.userId, userId));
-  const transferReady = chunkRows.filter((c) => {
-    const item = dueItems.find((d) => d.itemId === c.id);
-    if (!item?.learningState) return false;
-    const s = item.learningState.state;
-    return s === "retrieval" || s === "usage" || s === "transfer";
-  }).slice(0, 4);
-  const targetChunkTexts = transferReady.map((c) => c.text);
-
-  // ── Adaptive skill selection ────────────────────────────────────────────
-  const weakestSkill = fullProfile.weakestLink.skill?.toLowerCase() ?? "listening";
-  const normalizedSkill = (["listening", "reading", "speaking", "writing"].includes(weakestSkill)
-    ? weakestSkill : "listening") as IeltsSkill;
-
-  // Avoid same skill as last attempt (diversity)
-  const lastSkill = recentAttempts[0]
-    ? (await db.select({ skill: ieltsTasks.skill }).from(ieltsTasks).where(eq(ieltsTasks.id, recentAttempts[0].taskId)).limit(1))[0]?.skill
+  // ── Which skill, and why ────────────────────────────────────────────────
+  const standings = rankByNeed(fullProfile);
+  const last = recent[0]
+    ? { skill: recent[0].skill.toLowerCase(), date: todayKey(new Date(recent[0].createdAt)) }
     : null;
+  const focus = chooseFocus({ standings, last, plateau: NO_SKILLS, accelerating: NO_SKILLS });
+  const { level, avg } = difficultyFor(fullProfile[focus.skill]);
 
-  let selectedSkill = normalizedSkill;
+  // ── Which task: id + difficulty only (the bank's passages and questions
+  // are megabytes of JSON — only the one task served is loaded in full) ──
+  const candidates = await db
+    .select({ id: ieltsTasks.id, difficulty: ieltsTasks.difficulty })
+    .from(ieltsTasks)
+    .where(eq(ieltsTasks.skill, focus.skill));
+  const lastAttemptAt = new Map<number, number>();
+  for (const a of recent) if (!lastAttemptAt.has(a.taskId)) lastAttemptAt.set(a.taskId, a.createdAt);
+  // one level of headroom once the level is measured; exactly mid while it
+  // is only the no-evidence default
+  const picked = pickIeltsTask(candidates, level, avg == null ? 0 : 1, lastAttemptAt);
+  const [task] = picked
+    ? await db.select().from(ieltsTasks).where(eq(ieltsTasks.id, picked.id)).limit(1)
+    : [];
+
+  // ── Transfer targets: chunks at a transfer-ready state, most overdue first
+  // (items() comes ordered by due date; the old code took whichever 20 chunk
+  // items the table happened to return first) ──────────────────────────────
+  const textById = new Map(chunkRows.map((c) => [c.id, c.text]));
+  const targetChunkTexts: string[] = [];
+  for (const item of items) {
+    if (targetChunkTexts.length === TRANSFER_TARGETS) break;
+    const state = item.learningState?.state;
+    const text = textById.get(item.itemId);
+    if (item.itemType === "chunk" && state && TRANSFER_READY.has(state) && text) targetChunkTexts.push(text);
+  }
+
   let reason = `Weakest link: ${fullProfile.weakestLink.skill} → ${fullProfile.weakestLink.subSkill}. `;
-  if (lastSkill === normalizedSkill && recentAttempts.length > 0) {
-    const skills: IeltsSkill[] = ["listening", "reading", "speaking", "writing"];
-    const idx = skills.indexOf(normalizedSkill);
-    selectedSkill = skills[(idx + 1) % 4];
-    reason += `Rotating from ${lastSkill} for diversity. `;
+  if (focus.skill !== standings[0]!.skill && last) {
+    reason += `Just practised ${last.skill} — rotating to ${focus.skill}, the next area in need. `;
   }
-
-  // Match difficulty to profile level — only VERIFIED (numeric) dimensions
-  // count; unverified (null) ones neither inflate nor deflate the average.
-  const skillDims = fullProfile[selectedSkill === "listening" ? "listening" : selectedSkill === "reading" ? "reading" : selectedSkill === "speaking" ? "speaking" : "writing"] ?? [];
-  const numericScores = skillDims.map((d) => d.score).filter((s): s is number => typeof s === "number");
-  const avgScore = numericScores.length ? numericScores.reduce((a, b) => a + b, 0) / numericScores.length : 50;
-  const difficulty = avgScore / 100 > 0.7 ? 4 : avgScore / 100 > 0.5 ? 3 : 2;
-
-  // Select task
-  const candidates = await db.select().from(ieltsTasks).where(eq(ieltsTasks.skill, selectedSkill));
-  const match = candidates
-    .filter((t) => t.difficulty <= difficulty + 1)
-    .sort((a, b) => b.difficulty - a.difficulty)[0]
-    ?? candidates[0];
-
-  if (!match) {
-    return { task: null, reason: "No tasks available for this skill.", targetChunks: targetChunkTexts };
-  }
-
-  reason += numericScores.length
-    ? `Difficulty ${match.difficulty} (verified profile score ~${Math.round(avgScore)}). `
-    : `Difficulty ${match.difficulty} (no verified profile evidence yet — mid difficulty). `;
+  if (!task) return { task: null, reason: "No tasks available for this skill.", targetChunks: targetChunkTexts };
+  reason += avg != null
+    ? `Difficulty ${task.difficulty} (verified profile score ~${Math.round(avg)}). `
+    : `Difficulty ${task.difficulty} (no verified profile evidence yet — mid difficulty). `;
   reason += targetChunkTexts.length > 0
     ? `Transfer targets ready: ${targetChunkTexts.join(", ")}.`
     : "No transfer targets due — pure measurement.";
 
-  return {
-    task: match as unknown as IeltsTask,
-    reason,
-    targetChunks: targetChunkTexts,
-  };
+  return { task: task as unknown as IeltsTask, reason, targetChunks: targetChunkTexts };
 }
 
 /** Evaluate an IELTS attempt: score + transfer detection + error routing. */

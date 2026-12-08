@@ -1,10 +1,9 @@
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
-  errors, chunks, vocabularies, reviewHistory, learningProfiles,
+  errors, chunks, reviewHistory, learningProfiles,
   retrievalItems, chunkEvents, learningSnapshots, ieltsSkillProfiles,
 } from "@/db/schema";
-import { lookupWord } from "@/server/services/dictionary";
 import { plural } from "@/lib/plural";
 
 /* ── Tutor Context Builder ─────────────────────────────────────────────────
@@ -51,11 +50,12 @@ export async function buildTutorContext(
     .where(eq(learningProfiles.userId, userId))
     .limit(1);
 
-  // ── Relevant errors: match query words against error bank ────────────────
+  // ── Relevant errors: match query words against the live error bank ──────
+  // (improving/stable mistakes are not resolved yet — the tutor should know)
   const allErrors = await db
     .select()
     .from(errors)
-    .where(and(eq(errors.userId, userId), eq(errors.status, "active")))
+    .where(and(eq(errors.userId, userId), ne(errors.status, "resolved")))
     .orderBy(desc(errors.occurrenceCount))
     .limit(20);
 

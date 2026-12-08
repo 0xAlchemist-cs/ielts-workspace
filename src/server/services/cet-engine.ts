@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { cetAttempts, cetTasks } from "@/db/schema";
 import { addError } from "@/server/services/bank";
@@ -8,8 +8,6 @@ import type { CetSection } from "@/db/schema";
 /* ── V12.2 CET written-test task engine — one shared engine, two configs ────
  * Sections per the official syllabus: 写作|听力|阅读|翻译 (weights 15/35/35/15).
  * Practice results are raw counts — NEVER converted to official CET scores. */
-
-const DAY = 86_400_000;
 
 export interface CetQuestion {
   question: string;
