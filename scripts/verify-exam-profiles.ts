@@ -8,7 +8,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../src/db";
 import { appConfig, contents as contentsT, importedResources, users } from "../src/db/schema";
 import { getActiveExam, getCurrentUser, setActiveExam } from "../src/server/current-user";
-import { importFile, importSummary, deleteAllImports } from "../src/server/services/import-resource";
+import { importFile, importSummary, deleteImports } from "../src/server/services/import-resource";
 import { selectNextContent } from "../src/server/services/content-selection";
 import { importContentAction } from "../src/app/actions";
 import { examPromptProfile } from "../src/lib/ai/prompts";
@@ -82,7 +82,7 @@ async function main() {
     // ── 7 · delete-all under cet4 leaves cet6 + ielts intact ───────────────
     const cet6SummaryBefore = await importSummary(cet6User!.user.id);
     const seeded = (await db.select({ id: contentsT.id }).from(contentsT).where(eq(contentsT.examProfile, "ielts"))).length;
-    const del = await deleteAllImports(cet4User!.user.id);
+    const del = await deleteImports(cet4User!.user.id);
     // 1 row: the second upload was a file-hash duplicate → no new registry row
     check("delete-all cet4 removed only cet4", del.files === 1 && del.contents === 1, JSON.stringify(del));
     const cet6SummaryAfter = await importSummary(cet6User!.user.id);
@@ -153,7 +153,7 @@ async function main() {
     }
     await setActiveExam("cet6");
     const cet6Before = await importSummary(cet6User!.user.id);
-    const delI = await deleteAllImports(ieltsUser!.user.id);
+    const delI = await deleteImports(ieltsUser!.user.id);
     const cet6After = await importSummary(cet6User!.user.id);
     check("IELTS delete leaves CET-6 untouched", cet6Before.total === cet6After.total, `${cet6Before.total}→${cet6After.total}`);
     // cleanup pools

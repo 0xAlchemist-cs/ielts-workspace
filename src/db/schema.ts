@@ -73,7 +73,7 @@ export const contents = sqliteTable(
     // Empty = never AI-classified; the cefr column itself may hold pre-existing
     // corpus annotations or an AI result — never a silent local guess.
     cefrMeta: text("cefr_meta", { mode: "json" })
-      .$type<{ confidence?: number; summary?: string }>()
+      .$type<{ confidence?: number; summary?: string; estimated?: true }>()
       .notNull()
       .default({}),
     difficulty: integer("difficulty").notNull().default(3), // 1-5

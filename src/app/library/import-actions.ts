@@ -1,17 +1,15 @@
 "use server";
 
 import { getUserIdOrNull } from "@/server/current-user";
-import { deleteAllImports } from "@/server/services/import-resource";
+import { deleteImports } from "@/server/services/import-resource";
 
-/* Corpus-center destructive action. The client shows a deliberate
- * confirmation with real counts first; this runs only after "Delete
- * everything". Scope is strictly V6-imported material — the seeded corpus has
- * no registry rows and is structurally out of reach. */
-export async function deleteAllImportsAction(): Promise<
+export async function deleteImportsAction(resourceId?: number): Promise<
   { ok: true; files: number; contents: number; bytesFreed: number } | { ok: false; error: string }
 > {
   const userId = await getUserIdOrNull();
   if (!userId) return { ok: false, error: "no user" };
-  const res = await deleteAllImports(userId);
-  return { ok: true, ...res };
+  if (resourceId !== undefined && (!Number.isSafeInteger(resourceId) || resourceId <= 0)) {
+    return { ok: false, error: "invalid import" };
+  }
+  return { ok: true, ...await deleteImports(userId, resourceId) };
 }

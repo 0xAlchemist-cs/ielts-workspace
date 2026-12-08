@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { importedResources } from "@/db/schema";
+import { getUserIdOrNull } from "@/server/current-user";
 import { readUpload } from "@/server/services/import-resource";
 
 /** GET /api/uploads/[id] — stream an imported media file for playback.
@@ -15,10 +16,13 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (!Number.isInteger(numericId) || numericId <= 0 || numericId > 1e9) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
+  const userId = await getUserIdOrNull();
+  if (!userId) return NextResponse.json({ error: "not found" }, { status: 404 });
+
   const [row] = await db
     .select({ storageKey: importedResources.storageKey })
     .from(importedResources)
-    .where(eq(importedResources.id, numericId))
+    .where(and(eq(importedResources.id, numericId), eq(importedResources.userId, userId)))
     .limit(1);
   if (!row) return NextResponse.json({ error: "not found" }, { status: 404 });
 

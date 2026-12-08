@@ -9,7 +9,7 @@ import { db } from "@/db";
 import { contents, sentences as sentencesT, grammarPatterns, externalSessions } from "@/db/schema";
 import { getCurrentUser } from "@/server/current-user";
 import { getTodayMission, markStepDone, toggleTodayLite } from "@/server/services/mission";
-import { markContentCompleted, markContentUsed } from "@/server/services/content-selection";
+import { findTextMaterial, markContentCompleted, markContentUsed } from "@/server/services/content-selection";
 import { analyzeContent } from "@/server/services/content-analysis";
 import { recordEvent } from "@/server/services/progress";
 import { splitSentences, tokenizeWords } from "@/lib/text";
@@ -193,35 +193,36 @@ export async function attachTranscriptAction(input: {
   const words = tokenizeWords(input.transcript).length;
   if (words < 30) return { ok: false, error: `转写太短（${words} 词）` };
 
-  const [row] = await db
-    .select({ id: contents.id })
-    .from(contents)
-    .where(eq(contents.id, input.contentId))
-    .limit(1);
-  if (!row) return { ok: false, error: "内容不存在" };
+  const exam = cu.user.examProfile;
+  const body = input.transcript.trim();
+  const analysis = await analyzeContent(body);
+  const result = db.transaction((tx) => {
+    const [content] = tx.select({ fingerprint: contents.fingerprint, audioUrl: contents.audioUrl }).from(contents)
+      .where(and(eq(contents.id, input.contentId), eq(contents.examProfile, exam), eq(contents.type, "listening"))).all();
+    if (!content) return { ok: false, error: "内容不存在" };
 
-  // refresh the local analysis on the NEW text — cefr/difficulty/minutes on an
-  // untranscribed import were placeholders ("B2"/3/default minutes)
-  const analysis = await analyzeContent(input.transcript);
-  await db
-    .update(contents)
-    .set({
-      body: input.transcript.trim(),
-      summaryEn: input.transcript.trim().slice(0, 160),
+    const identity = content.audioUrl || content.fingerprint === null ? null : findTextMaterial(tx, exam, body);
+    if (identity?.existing && identity.existing.id !== input.contentId) {
+      return { ok: false, error: "这份转写已在材料库中" };
+    }
+    tx.update(contents).set({
+      body,
+      fingerprint: identity?.fingerprint ?? null,
+      summaryEn: body.slice(0, 160),
       cefr: analysis.cefr as (typeof contents.$inferInsert)["cefr"],
       difficulty: analysis.difficulty,
       minutes: Math.max(1, Math.round(words / 130)),
-      ...(analysis.topic ? { topic: analysis.topic } : {}),
-    })
-    .where(eq(contents.id, input.contentId));
+      topic: analysis.topic,
+    }).where(eq(contents.id, input.contentId)).run();
+    tx.delete(sentencesT).where(eq(sentencesT.contentId, input.contentId)).run();
+    const sentences = splitSentences(body);
+    if (sentences.length) {
+      tx.insert(sentencesT).values(sentences.map((text, orderNo) => ({ contentId: input.contentId, orderNo, text }))).run();
+    }
+    return { ok: true };
+  }, { behavior: "immediate" });
+  if (!result.ok) return result;
 
-  // the cached sentences belong to the OLD body — replace them wholesale so
-  // they can't duplicate or contradict the new transcript
-  await db.delete(sentencesT).where(eq(sentencesT.contentId, input.contentId));
-  const sents = splitSentences(input.transcript);
-  if (sents.length) {
-    await db.insert(sentencesT).values(sents.map((text, i) => ({ contentId: input.contentId, orderNo: i, text })));
-  }
   try {
     revalidatePath(`/listen/${input.contentId}`);
     revalidatePath("/library");
@@ -230,4 +231,3 @@ export async function attachTranscriptAction(input: {
   }
   return { ok: true };
 }
-// (extractReadable moved to ./import.ts with its caller in step-11)

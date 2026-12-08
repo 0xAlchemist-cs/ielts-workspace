@@ -17,7 +17,7 @@ export default async function ListenPage({ params }: { params: Promise<{ id: str
   const userId = cu.user.id;
   const { id } = await params;
   const contentId = Number(id);
-  const [content] = await db.select().from(contents).where(eq(contents.id, contentId)).limit(1);
+  const [content] = await db.select().from(contents).where(and(eq(contents.id, contentId), eq(contents.examProfile, cu.user.examProfile))).limit(1);
   if (!content) notFound();
 
   const transcriptNeeded = content.type === "listening" && !content.body.trim();

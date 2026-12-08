@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
-import { getActiveExam } from "@/server/current-user";
-import { contents, contentHistory } from "@/db/schema";
+import { getActiveExam, type ExamProfile } from "@/server/current-user";
+import { contents, contentHistory, importedResources } from "@/db/schema";
 import type { Content, RetrievalItem } from "@/db/schema";
 import { asLearner, type LearnerRef } from "@/server/services/learner";
 import { occurrenceCounter } from "@/lib/multi-match";
@@ -57,23 +57,53 @@ export function isReadableContent(c: Content): boolean {
   return c.body.length >= 800 && bodyStats(c.body).latinShare >= 0.6;
 }
 
-/** Stable body hash for import dedup — normalize before hashing so whitespace
- *  or case differences don't defeat the check. The FULL body is hashed:
- *  the old implementation sliced to the first 2000 normalized chars, so two
- *  articles sharing a long prefix but differing at the end collided and the
- *  second was silently dropped as a "duplicate" (step-05 fix). */
-export function contentFingerprint(body: string): string {
-  const normalized = body.trim().toLowerCase().replace(/\s+/g, " ");
+function normalizeMaterialText(body: string): string {
+  return body.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function hashMaterialText(normalized: string): string {
   return createHash("sha256").update(normalized).digest("hex");
 }
 
-/** The pre-fix algorithm (first 2000 normalized chars only). Historical rows
- *  carry these values; dedup lookups read BOTH fingerprints (dual-read) so a
- *  re-import of pre-fix material still resolves to its original row — no
- *  backfill, no migration, fully reverted by restoring the old call sites. */
-export function legacyContentFingerprint(body: string): string {
-  const normalized = body.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 2000);
-  return createHash("sha256").update(normalized).digest("hex");
+export function contentFingerprint(body: string): string {
+  return hashMaterialText(normalizeMaterialText(body));
+}
+
+export function findTextMaterial(tx: Pick<typeof db, "select">, exam: ExamProfile, body: string) {
+  const normalized = normalizeMaterialText(body);
+  const fingerprint = hashMaterialText(normalized);
+  const prefix = normalized.length > 2000 ? hashMaterialText(normalized.slice(0, 2000)) : fingerprint;
+  const candidates = tx.select({ id: contents.id, type: contents.type, fingerprint: contents.fingerprint, body: contents.body })
+    .from(contents)
+    .where(and(eq(contents.examProfile, exam), isNull(contents.audioUrl), or(
+      inArray(contents.fingerprint, [fingerprint, prefix]), isNull(contents.fingerprint),
+    )))
+    .orderBy(contents.id)
+    .all();
+  const sameBody = (row: { body: string }) => normalizeMaterialText(row.body) === normalized;
+  const match = candidates.find((row) => row.fingerprint === fingerprint && sameBody(row))
+    ?? candidates.find((row) => row.fingerprint !== fingerprint && sameBody(row));
+  return { fingerprint, existing: match && { id: match.id, type: match.type } };
+}
+
+export function saveTextMaterial(
+  tx: Pick<typeof db, "select" | "insert" | "update">,
+  material: Omit<typeof contents.$inferInsert, "fingerprint"> & { examProfile: ExamProfile },
+  origin: "library" | "upload",
+) {
+  const { fingerprint, existing } = findTextMaterial(tx, material.examProfile, material.body);
+  if (existing) {
+    if (origin === "library") {
+      tx.update(importedResources).set({ ownsContent: false })
+        .where(and(eq(importedResources.contentId, existing.id),
+          or(eq(importedResources.ownsContent, true), isNull(importedResources.ownsContent))))
+        .run();
+    }
+    return { ...existing, created: false };
+  }
+  const [row] = tx.insert(contents).values({ ...material, fingerprint })
+    .returning({ id: contents.id, type: contents.type }).all();
+  return { ...row, created: true };
 }
 
 /** Record that the learner opened a content (page entry = a use). */

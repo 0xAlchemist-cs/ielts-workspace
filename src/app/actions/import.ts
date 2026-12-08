@@ -4,15 +4,14 @@
  *  module re-exports these unchanged — UI call sites keep working. */
 
 import { revalidatePath } from "next/cache";
-import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { contents, sentences as sentencesT } from "@/db/schema";
+import { sentences as sentencesT } from "@/db/schema";
 import { getCurrentUser } from "@/server/current-user";
-import { contentFingerprint, legacyContentFingerprint } from "@/server/services/content-selection";
+import { saveTextMaterial } from "@/server/services/content-selection";
 import { contentTokens, splitSentences, tokenizeWords } from "@/lib/text";
 import { wordRanksFor } from "@/server/services/dictionary";
 import { fetchPublicPage } from "@/lib/url-guard";
-import type { CEFR } from "@/lib/types";
+import type { CEFR, ContentType } from "@/lib/types";
 
 function extractReadable(html: string): { title: string; text: string } {
   const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -79,7 +78,7 @@ export async function importContentAction(input: {
   cefr?: string;
   text?: string;
   url?: string;
-}): Promise<{ ok: boolean; id?: number; duplicate?: boolean; error?: string }> {
+}): Promise<{ ok: boolean; id?: number; contentType?: ContentType; duplicate?: boolean; error?: string }> {
   const cu = await getCurrentUser();
   if (!cu) return { ok: false, error: "未登录" };
 
@@ -115,47 +114,25 @@ export async function importContentAction(input: {
   }
 
   const cefr = (["A2", "B1", "B2", "C1"].includes(input.cefr ?? "") ? input.cefr : "B2") as CEFR;
-  // Dedup guard: the same body never enters the library twice.
-  // exam-aware: pasted text joins the ACTIVE exam's corpus; identical text in
-  // another exam's corpus is that goal's material, not a duplicate (V8).
-  // Dual-read (step-05): historical rows carry the legacy prefix fingerprint,
-  // new rows the full-text one; a legacy hit is verified against the full
-  // body so same-prefix-different-ending articles are never swallowed.
-  const exam = cu.user.examProfile;
-  const fingerprint = contentFingerprint(body);
-  const legacyFingerprint = legacyContentFingerprint(body);
-  const [dup] = await db
-    .select({ id: contents.id, fingerprint: contents.fingerprint, body: contents.body })
-    .from(contents)
-    .where(and(inArray(contents.fingerprint, [fingerprint, legacyFingerprint]), eq(contents.examProfile, exam)))
-    .limit(1);
-  const fullTextEquals = dup != null &&
-    dup.body.trim().toLowerCase().replace(/\s+/g, " ") === body.trim().toLowerCase().replace(/\s+/g, " ");
-  if (dup && (dup.fingerprint === fingerprint || fullTextEquals)) return { ok: true, id: dup.id, duplicate: true };
-
-  const [row] = await db
-    .insert(contents)
-    .values({
+  const material = db.transaction((tx) => {
+    const result = saveTextMaterial(tx, {
       type: "reading",
       title: (title + sourceNote).slice(0, 180),
       topic: (input.topic ?? "imported").slice(0, 40),
       cefr,
-      difficulty: 3,
-      vocabDensity: 0.5,
-      grammarComplexity: 3,
-      ieltsRelevance: 3,
       summaryEn: body.slice(0, 160),
       body,
       minutes: Math.max(2, Math.ceil(words / 180)),
-      fingerprint,
-      examProfile: exam,
-    })
-    .returning({ id: contents.id });
-
-  const sents = splitSentences(body);
-  if (sents.length) {
-    await db.insert(sentencesT).values(sents.map((text, i) => ({ contentId: row.id, orderNo: i, text })));
-  }
+      examProfile: cu.user.examProfile,
+    }, "library");
+    if (result.created) {
+      const sentences = splitSentences(body);
+      if (sentences.length) {
+        tx.insert(sentencesT).values(sentences.map((text, orderNo) => ({ contentId: result.id, orderNo, text }))).run();
+      }
+    }
+    return result;
+  }, { behavior: "immediate" });
 
   // tolerate direct (non-request) invocation from scripts
   try {
@@ -164,7 +141,7 @@ export async function importContentAction(input: {
   } catch {
     /* outside request context */
   }
-  return { ok: true, id: row.id };
+  return { ok: true, id: material.id, contentType: material.type, ...(!material.created && { duplicate: true }) };
 }
 
 // ── Bank operations ────────────────────────────────────────────────────────

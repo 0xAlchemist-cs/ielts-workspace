@@ -1,16 +1,9 @@
-/**
- * Parse the Anna 安小雅 2024.9–12 writing material (converted from PDF,
- * data/md-corpus/anna-2024-0912-raw.md) into:
- *   - writing_task2 / writing_task1 prompts → ielts_tasks (dedup by prompt)
- *   - bilingual-source model essays (English only) → contents (fingerprint dedup)
- * Idempotent. Run: npm run db:anna
- */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { db } from "../src/db";
-import { contents, ieltsTasks } from "../src/db/schema";
-import { contentFingerprint } from "../src/server/services/content-selection";
+import { ieltsTasks } from "../src/db/schema";
+import { saveTextMaterial } from "../src/server/services/content-selection";
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const stripBold = (s: string) => s.replace(/\*+/g, " ").replace(/\s+/g, " ").trim();
@@ -111,17 +104,13 @@ async function importPrompts(entries: Entry[], taskType: "writing_task1" | "writ
   return n;
 }
 
-async function importEssays(entries: Entry[]) {
-  const prints = new Set(
-    (await db.select({ f: contents.fingerprint }).from(contents)).map((r) => r.f).filter(Boolean),
-  );
+function importEssays(entries: Entry[]) {
   let n = 0;
   for (const e of entries) {
     const body = `${e.prompt}\n\n${e.essay}`;
     if (wordCount(body) < 150) continue;
-    const fp = contentFingerprint(body);
-    if (prints.has(fp)) continue;
-    await db.insert(contents).values({
+    const material = db.transaction((tx) => saveTextMaterial(tx, {
+      examProfile: "ielts",
       type: "reading",
       title: `Anna 范文 · ${e.zhTitle}`,
       topic: "writing",
@@ -130,10 +119,8 @@ async function importEssays(entries: Entry[]) {
       ieltsRelevance: 5,
       minutes: Math.max(3, Math.round(wordCount(body) / 180)),
       body,
-      fingerprint: fp,
-    });
-    prints.add(fp);
-    n++;
+    }, "library"), { behavior: "immediate" });
+    if (material.created) n++;
   }
   return n;
 }
@@ -147,7 +134,7 @@ async function main() {
 
   const t2 = await importPrompts(task2, "writing_task2");
   const t1 = await importPrompts(task1, "writing_task1");
-  const essays = await importEssays([...task2, ...task1]);
+  const essays = importEssays([...task2, ...task1]);
   console.log(`inserted: task2 ${t2}, task1 ${t1}, model essays ${essays}`);
 }
 

@@ -199,7 +199,7 @@ export function LibraryView({
 
       {tab === "add" && (
         <AddContentPanel
-          onImported={(id) => router.push(`/read/${id}`)}
+          onImported={(id, type) => router.push(`/${type === "listening" ? "listen" : "read"}/${id}`)}
           imports={imports}
           importSummary={importSummary}
           userLevel={userLevel}
@@ -217,7 +217,7 @@ function AddContentPanel({
   userLevel,
   isIelts,
 }: {
-  onImported: (id: number) => void;
+  onImported: (id: number, type: "reading" | "listening") => void;
   imports: import("./imports-manager").ImportRow[];
   importSummary: { total: number; ready: number; needsAttention: number };
   userLevel?: string; // V9: set only for the IELTS profile (difficulty layer)
@@ -258,9 +258,11 @@ function AddContentPanel({
         topic: analysis?.topic ?? "imported",
         cefr: analysis?.cefr ?? "B2",
       });
-      if (res.ok && res.id) {
-        toast("Content imported — Reading Lab is ready", "success");
-        onImported(res.id);
+      if (res.ok && res.id && res.contentType) {
+        toast(res.duplicate ? "Already in your library" : "Content imported", "success");
+        onImported(res.id, res.contentType);
+      } else if (res.error) {
+        setError(res.error);
       }
     } finally {
       setImporting(false);

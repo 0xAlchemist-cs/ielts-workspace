@@ -16,6 +16,7 @@ interface ImportResponse {
   ok: boolean;
   status: "ready" | "duplicate" | "needs_attention" | "needs_transcription" | "failed" | "rejected";
   contentId?: number;
+  contentType?: "reading" | "listening";
   resourceId?: number;
   title?: string;
   format?: string;
@@ -295,21 +296,13 @@ export function FileImport({ userLevel }: { userLevel?: string }) {
                                 <T en={analyzing === r.contentId ? "Analyzing…" : "Analyze with AI"} zh={analyzing === r.contentId ? "分析中…" : "AI 分析难度"} />
                               </button>
                             )}
-                            {r.status === "ready" && r.contentId != null ? (
+                            {(r.status === "ready" || r.status === "duplicate") && r.contentId != null && r.contentType ? (
                               <button
                                 type="button"
-                                onClick={() => router.push(r.kind === "subtitle" ? `/listen/${r.contentId}` : `/read/${r.contentId}`)}
+                                onClick={() => router.push(`/${r.contentType === "listening" ? "listen" : "read"}/${r.contentId}`)}
                                 className="press text-[12px] font-medium text-accent-text hover:underline"
                               >
-                                <T en="Start learning →" zh="开始学习 →" />
-                              </button>
-                            ) : r.status === "duplicate" && r.contentId != null ? (
-                              <button
-                                type="button"
-                                onClick={() => router.push(`/read/${r.contentId}`)}
-                                className="press text-[12px] font-medium text-accent-text hover:underline"
-                              >
-                                <T en="Open →" zh="打开 →" />
+                                {r.status === "ready" ? <T en="Start learning →" zh="开始学习 →" /> : <T en="Open →" zh="打开 →" />}
                               </button>
                             ) : (r.status === "failed" || r.status === "rejected") ? (
                               <>

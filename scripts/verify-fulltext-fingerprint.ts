@@ -1,20 +1,3 @@
-/* ── Step-05 regression: full-text fingerprint — same prefix, different
- * endings must coexist ──────────────────────────────────────────────────────
- *
- * contentFingerprint hashed only the FIRST 2000 normalized chars, so two
- * articles sharing a 2000-char prefix but differing at the end collided:
- * the second import was silently reported as a "duplicate" of the first and
- * its distinct body never entered the library.
- *
- * Fix: hash the FULL normalized body. Historical rows still carry legacy
- * (prefix) fingerprints — dedup lookups read BOTH (dual-read): a re-import
- * of pre-fix material still resolves to the old row, no backfill needed,
- * reversible by reverting this file.
- *
- * Runs on an ISOLATED database; production app.db only opened READ-ONLY.
- *
- * Run: npx tsx scripts/verify-fulltext-fingerprint.ts   */
-
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -67,11 +50,11 @@ const articleA = sharedPrefix + " In conclusion, cities must prioritize green sp
 const articleB = sharedPrefix + " In conclusion, public transport remains the decisive factor.";
 
 async function main() {
-  const { db } = await import("../src/db");
-  const { users, learningProfiles, appConfig, contents } = await import("../src/db/schema");
+  const { db, sqlite } = await import("../src/db");
+  const { users, learningProfiles, appConfig, contents, contentHistory, importedResources, sentences } = await import("../src/db/schema");
   const { eq, and } = await import("drizzle-orm");
   const { importContentAction } = await import("../src/app/actions");
-  const { importFile, deleteAllImports } = await import("../src/server/services/import-resource");
+  const { importFile, deleteImports, readUpload } = await import("../src/server/services/import-resource");
   const { contentFingerprint } = await import("../src/server/services/content-selection");
 
   const [u] = await db.insert(users).values({ name: "__fingerprint__" }).returning({ id: users.id });
@@ -125,7 +108,7 @@ async function main() {
   const ref = await importFile(uid, mkTxt(pastedBody, "pasted-copy.txt"));
   check("F5: file import referencing pasted content is a duplicate (ownsContent false)",
     ref.status === "duplicate" && ref.contentId === (pasted as { id: number }).id, `status=${ref.status}`);
-  await deleteAllImports(uid);
+  await deleteImports(uid);
   const survivor = await db.select().from(contents).where(eq(contents.id, (pasted as { id: number }).id)).limit(1);
   check("F5: pasted original survives import deletion (ownership respected)",
     survivor.length === 1 && survivor[0].body === pastedBody);
@@ -166,6 +149,99 @@ async function main() {
   check("F7: distinct endings produce distinct full-text fingerprints", fpA !== fpB);
   const dupeFp = contentFingerprint(messy);
   check("F7: normalized variants produce identical fingerprints", dupeFp === fpA);
+
+  const contested = legacyBody.slice(0, 2230) + " An independently published edition with a different conclusion.";
+  const [canonical] = await db.insert(contents).values({
+    type: "reading", title: "Full fingerprint row", topic: "imported", cefr: "B2",
+    body: contested, fingerprint: contentFingerprint(contested), examProfile: "ielts",
+  }).returning({ id: contents.id });
+  const pastedExact = await importContentAction({ text: contested });
+  const fileExact = await importFile(uid, mkTxt(contested, "contested.txt"));
+  const matches = await db.select({ id: contents.id }).from(contents).where(eq(contents.fingerprint, contentFingerprint(contested)));
+  check("F8: paste must prefer the exact full fingerprint over the earlier prefix candidate",
+    pastedExact.duplicate === true && pastedExact.id === canonical.id, JSON.stringify(pastedExact));
+  check("F8: upload must prefer the same exact full fingerprint",
+    fileExact.status === "duplicate" && fileExact.contentId === canonical.id, JSON.stringify(fileExact));
+  check("F8: both entrances leave exactly one row with the full fingerprint", matches.length === 1, `rows=${matches.length}`);
+
+  const fileFirstBody = fileBody + " This version independently reappears as a pasted article.";
+  const fileFirst = await importFile(uid, mkTxt(fileFirstBody, "file-first.txt"));
+  const pastedAfter = await importContentAction({ text: fileFirstBody });
+  check("F9: pasting a file-first article reuses its identity", pastedAfter.duplicate === true && pastedAfter.id === fileFirst.contentId);
+  const studied = await importFile(uid, mkTxt(fileBody + " A learner completed this reading.", "studied.txt"));
+  if (studied.contentId === undefined) throw new Error("Missing studied fixture");
+  await db.insert(contentHistory).values({ userId: uid, contentId: studied.contentId, skill: "reading",
+    startedAt: 1000, lastUsedAt: 2000, completedAt: 2000, completionStatus: "completed", timesUsed: 2 });
+  await deleteImports(uid);
+  const survivors = await db.select({ id: contents.id }).from(contents);
+  const [history] = await db.select().from(contentHistory).where(eq(contentHistory.contentId, studied.contentId));
+  check("F9: deleting uploads cannot delete an independently pasted material", survivors.some((r) => r.id === fileFirst.contentId));
+  const [retained] = await db.select().from(contents).where(eq(contents.id, fileFirst.contentId ?? -1));
+  check("F9: local difficulty stays an estimate after its last upload is removed", retained?.cefrMeta.estimated === true);
+  check("F10: deleting uploads preserves studied content and its original learning fact",
+    survivors.some((r) => r.id === studied.contentId) && history?.completedAt === 2000 && history.timesUsed === 2);
+
+  const shared = fileBody + " Two different upload sources point to this edition.";
+  const sourceA = await importFile(uid, mkTxt(shared, "source-a.txt"));
+  const sourceB = await importFile(uid, mkTxt(shared.replace(/ /g, "  "), "source-b.txt"));
+  if (sourceA.resourceId === undefined || sourceB.resourceId === undefined) throw new Error("Missing source fixtures");
+  const denied = await deleteImports(u4.id, sourceA.resourceId);
+  check("F11: deleting another learner's upload has no effect", denied.files === 0);
+  const removedFirst = await deleteImports(uid, sourceA.resourceId);
+  const [remaining] = await db.select().from(importedResources).where(eq(importedResources.id, sourceB.resourceId));
+  check("F11: deleting the creating source preserves the other file and its material",
+    sourceA.contentId === sourceB.contentId && removedFirst.files === 1 && removedFirst.contents === 0 &&
+    remaining?.ownsContent === true && remaining.contentId === sourceA.contentId);
+  const removedLast = await deleteImports(uid, sourceB.resourceId);
+  check("F11: an unused upload-only material is deleted only with its final source", removedLast.contents === 1);
+
+  const crossExam = await importFile(u4.id, mkTxt(contested, "cet-owner.txt"));
+  const [cetRecord] = await db.select().from(importedResources).where(eq(importedResources.userId, u4.id));
+  check("F12: bytes and text in another exam follow the requesting learner, not the global exam selector",
+    crossExam.contentId !== canonical.id && cetRecord.examProfile === "cet4" && cetRecord.contentId === crossExam.contentId);
+
+  const nullBody = fileBody + " This older plain-text corpus item never received a fingerprint.";
+  const [oldPlain] = await db.insert(contents).values({
+    type: "reading", title: "Older plain text", topic: "reading", cefr: "B2", body: nullBody, examProfile: "ielts",
+  }).returning({ id: contents.id });
+  const nullReuse = await importContentAction({ text: nullBody.replace(/ /g, "  ") });
+  check("F13: historical text without a fingerprint is matched by normalized body without rewriting it",
+    nullReuse.id === oldPlain.id &&
+    (await db.select().from(contents).where(eq(contents.id, oldPlain.id)))[0].fingerprint === null);
+
+  const atomicBody = fileBody + " File ownership failure fixture.";
+  sqlite.exec(`CREATE TRIGGER verify_import_source_abort BEFORE INSERT ON imported_resources
+    WHEN NEW.file_name = 'ownership-fail.txt' BEGIN SELECT RAISE(ABORT, 'fixture ownership failure'); END`);
+  const failedFile = await importFile(uid, mkTxt(atomicBody, "ownership-fail.txt"));
+  sqlite.exec("DROP TRIGGER verify_import_source_abort");
+  check("F14: failure inserting the source rolls back the already inserted material and registry",
+    !failedFile.ok &&
+    (await db.select().from(contents).where(eq(contents.fingerprint, contentFingerprint(atomicBody)))).length === 0 &&
+    (await db.select().from(importedResources).where(eq(importedResources.fileName, "ownership-fail.txt"))).length === 0);
+  const retry = await importFile(uid, mkTxt(atomicBody, "ownership-fail.txt"));
+  check("F14: retry after a source-write failure creates one complete material", retry.status === "ready");
+  if (retry.resourceId === undefined || retry.contentId === undefined) throw new Error("Missing retry fixture");
+  sqlite.exec(`CREATE TRIGGER verify_import_delete_abort BEFORE DELETE ON contents
+    WHEN OLD.id = ${retry.contentId} BEGIN SELECT RAISE(ABORT, 'fixture deletion failure'); END`);
+  const failedDelete = await Promise.allSettled([deleteImports(uid, retry.resourceId)]);
+  sqlite.exec("DROP TRIGGER verify_import_delete_abort");
+  const [retrySource] = await db.select().from(importedResources).where(eq(importedResources.id, retry.resourceId));
+  check("F14: material deletion failure rolls back removal of the source and leaves the file usable",
+    failedDelete[0].status === "rejected" &&
+    retrySource != null && (await readUpload(retrySource.storageKey)) !== null &&
+    (await db.select().from(contents).where(eq(contents.id, retry.contentId))).length === 1);
+
+  const pasteFailure = fileBody + " Failed sentence-cache fixture.";
+  sqlite.exec(`CREATE TRIGGER verify_paste_sentence_abort BEFORE INSERT ON sentences
+    WHEN NEW.text LIKE '%Failed sentence-cache fixture%' BEGIN SELECT RAISE(ABORT, 'fixture sentence failure'); END`);
+  const failedPaste = await Promise.allSettled([importContentAction({ text: pasteFailure })]);
+  sqlite.exec("DROP TRIGGER verify_paste_sentence_abort");
+  check("F14: paste sentence-write failure does not leave a material",
+    failedPaste[0].status === "rejected" &&
+    (await db.select().from(contents).where(eq(contents.fingerprint, contentFingerprint(pasteFailure)))).length === 0);
+  const retryPaste = await importContentAction({ text: pasteFailure });
+  check("F14: pasted material and its sentences can be committed on retry",
+    retryPaste.id !== undefined && (await db.select().from(sentences).where(eq(sentences.contentId, retryPaste.id))).length > 0);
 
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail > 0) {

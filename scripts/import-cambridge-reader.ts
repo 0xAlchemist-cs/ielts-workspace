@@ -10,13 +10,13 @@
  *   listening → contents {type:"listening", body:"SPEAKER: line" transcript, audioUrl if the
  *               matching MP3 exists under public/audio/cambridge/}
  *   passages  → contents {type:"reading", body paragraphed from sentences (English only)}
- * Both idempotent by title. Questions in the source are raw-layout dumps and are NOT imported.
  * Run: npm run db:cambridge
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { db } from "../src/db";
 import { contents } from "../src/db/schema";
+import { saveTextMaterial } from "../src/server/services/content-selection";
 
 const READER = "D:\\雅思\\ielts-reader"; // corpus root: local clone of userheyy/ielts-reader (no env input — fixed local path)
 const AUDIO_PUBLIC = path.join(process.cwd(), "public", "audio", "cambridge");
@@ -88,7 +88,6 @@ async function main() {
   for (const p of passages) {
     const src = (p.source ?? "").replace(/^剑桥雅思/, "").trim() || p.id;
     const title = `Cambridge ${src} — ${p.title ?? p.id}`;
-    if (known.has(title)) continue;
     // group English sentences into paragraphs by their `para` field
     const paras = new Map<number, string[]>();
     for (const s of p.sentences ?? []) {
@@ -102,7 +101,8 @@ async function main() {
       .map(([, lines]) => lines.join(" "))
       .join("\n\n");
     if (body.length < 400) continue;
-    await db.insert(contents).values({
+    const material = db.transaction((tx) => saveTextMaterial(tx, {
+      examProfile: "ielts",
       type: "reading",
       title,
       topic: "cambridge reading",
@@ -114,9 +114,8 @@ async function main() {
       summaryEn: `Real Cambridge reading passage (${p.source}).`,
       body,
       minutes: minutesOf(body),
-    });
-    known.add(title);
-    pAdded++;
+    }, "library"), { behavior: "immediate" });
+    if (material.created) pAdded++;
   }
   console.log(`passages imported: ${pAdded}/${passages.length}`);
   console.log(`total added: ${added + pAdded}`);

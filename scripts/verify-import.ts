@@ -7,7 +7,7 @@ import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { db, sqlite } from "../src/db";
 import { contents as contentsT, importedResources, learningProfiles, sentences as sentencesT, users } from "../src/db/schema";
-import { importFile, readUpload, listImports, importSummary, deleteAllImports } from "../src/server/services/import-resource";
+import { importFile, readUpload, listImports, importSummary, deleteImports } from "../src/server/services/import-resource";
 import { sniffFormat } from "../src/lib/import/extract";
 
 const FX = path.join(process.cwd(), "data", "test-fixtures");
@@ -176,8 +176,8 @@ async function main() {
     ).map((r) => r.k);
     // summary was captured before 17b added its duplicate row — re-read now
     const summaryAtDelete = await importSummary(userId);
-    const del = await deleteAllImports(userId);
-    check("deleteAllImports reports counts", del.files === summaryAtDelete.total && del.contents >= 1, JSON.stringify(del));
+    const del = await deleteImports(userId);
+    check("deleteImports reports counts", del.files === summaryAtDelete.total && del.contents >= 1, JSON.stringify(del));
     const after = await importSummary(userId);
     check("registry empty after delete-all", after.total === 0);
     const seededAfter = await db.select({ n: contentsT.id }).from(contentsT);
@@ -195,7 +195,7 @@ async function main() {
     check("re-import after delete succeeds", again.ok && again.status === "ready");
 
     // 20 · delete-all is idempotent
-    const del2 = await deleteAllImports(userId);
+    const del2 = await deleteImports(userId);
     check("delete-all idempotent", del2.files === 1);
 
     // 21 · P2 regression: attachTranscript REPLACES the sentence cache and
