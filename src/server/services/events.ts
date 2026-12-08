@@ -16,23 +16,23 @@ export type ChunkEventType =
   | "listen_shadow";
 
 /** The honest ledger: every real interaction with an expression is recorded. */
-export async function logChunkEvent(
+export function logChunkEvent(
   userId: number,
   chunkId: number,
   type: ChunkEventType,
   detail = "",
-): Promise<void> {
-  await db.insert(chunkEvents).values({ userId, chunkId, type, detail: detail.slice(0, 500) });
+): void {
+  db.insert(chunkEvents).values({ userId, chunkId, type, detail: detail.slice(0, 500) }).run();
 }
 
 /** Passive → Active. Fires on: production retrieval success, accepted own
  *  sentence, or real use in speaking/writing. Idempotent. */
-export async function markChunkActivated(userId: number, chunkId: number): Promise<boolean> {
-  const res = await db
+export function markChunkActivated(userId: number, chunkId: number): boolean {
+  const res = db
     .update(chunks)
     .set({ activatedAt: Date.now() })
     .where(and(eq(chunks.id, chunkId), eq(chunks.userId, userId), isNotNull(chunks.userId)))
-    .returning({ id: chunks.id });
+    .returning({ id: chunks.id }).all();
   return res.length > 0;
 }
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { useReviewAnswer } from "@/hooks/review-answer";
+
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -857,6 +859,8 @@ function ListenRetrieval({ targets, onNext }: { targets: ListenTarget[]; onNext:
   const [answer, setAnswer] = useState("");
   const [result, setResult] = useState<{ quality: number; verdict: string; targetAnswer: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const review = useReviewAnswer();
+
   const { speak } = useSpeech();
   const t = usable[idx];
 
@@ -872,12 +876,8 @@ function ListenRetrieval({ targets, onNext }: { targets: ListenTarget[]; onNext:
   const submit = async (skip = false) => {
     if (busy) return;
     setBusy(true);
-    const res = await fetch("/api/review/answer", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ retrievalItemId: t.retrievalItemId, mode: "production", response: skip ? "" : answer }),
-    });
-    setResult(await res.json());
+    const grade = await review.submit(t.retrievalItemId, skip ? "" : answer);
+    if (grade) setResult(grade);
     setBusy(false);
   };
 
@@ -919,6 +919,7 @@ function ListenRetrieval({ targets, onNext }: { targets: ListenTarget[]; onNext:
               className={`${inputCls} text-[15px]`}
               onKeyDown={(e) => e.key === "Enter" && submit()}
             />
+            {review.error && <p role="alert" className="text-sm text-err-text"><T {...review.error} /></p>}
             <div className="flex gap-2.5">
               <button onClick={() => submit()} disabled={busy || !answer.trim()} className={btn.primary}>
                 {busy ? "…" : <T en="Submit" zh="提交" />}

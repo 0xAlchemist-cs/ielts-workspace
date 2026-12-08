@@ -1,3 +1,4 @@
+import { submitRetentionReview } from "../src/server/services/retention";
 /** Verifies the 7 PM-review fixes end-to-end. Self-cleaning. */
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../src/db";
@@ -8,7 +9,6 @@ import {
 } from "../src/db/schema";
 import { generateTodayMission, toggleTodayLite } from "../src/server/services/mission";
 import { saveCorpusChunk, saveVocabulary } from "../src/server/services/bank";
-import { submitReview } from "../src/server/services/retrieval";
 import { generateReviewQueue } from "../src/server/services/retention";
 import { getWeeklyNorthStar, getReturningToday } from "../src/server/services/progress";
 import { importContentAction } from "../src/app/actions";
@@ -56,9 +56,9 @@ async function main() {
 
   if (vocabItem && vocabItem.options && vocabItem.options.length >= 2) {
     const wrong = vocabItem.options!.find((o) => o !== vocabItem.expected)!;
-    const wrongRes = await submitReview(userId, vocabItem.retrievalItemId, "recognition", wrong);
+    const wrongRes = await submitRetentionReview(userId, vocabItem.retrievalItemId, "recognition", wrong);
     check("② wrong choice = clean 0 (no 'close spelling' mercy)", wrongRes?.quality === 0);
-    const rightRes = await submitReview(userId, vocabItem.retrievalItemId, "recognition", vocabItem.expected);
+    const rightRes = await submitRetentionReview(userId, vocabItem.retrievalItemId, "recognition", vocabItem.expected);
     check("② right choice = 5", rightRes?.quality === 5);
     // two reviews done → ladder graduates to cued_recall
     const queue2 = await generateReviewQueue(userId, 10);
@@ -71,7 +71,7 @@ async function main() {
   const notice = (plan.notice.chunkIds ?? []);
   const saved = notice.length ? await saveCorpusChunk(userId, notice[0]) : null;
   if (saved) {
-    const r = await submitReview(userId, (await db.select().from(retrievalItems).where(eq(retrievalItems.userId, userId)).limit(10)).find((i) => i.itemType === "chunk")!.id, "production", `Clearly ${saved.text} happened in the model sentence way.`);
+    const r = await submitRetentionReview(userId, (await db.select().from(retrievalItems).where(eq(retrievalItems.userId, userId)).limit(10)).find((i) => i.itemType === "chunk")!.id, "production", `Clearly ${saved.text} happened in the model sentence way.`);
     check("③ chunk produced", (r?.quality ?? 0) >= 3);
     await db.insert(speakingAttempts).values({
       userId, prompt: "test", transcript: "test", usedChunkIds: [saved.id], ieltsScores: {}, round: 1,
@@ -155,18 +155,20 @@ async function main() {
   check("⑩ 14-day trend records today's retrievals", anyProduced && trend.days.length === 14, JSON.stringify(trend.produced));
 
   // ── Round 3 · Active Reading Lab data layer ─────────────────────────────
-  const { logChunkEvent, markChunkActivated, activationStats } = await import("../src/server/services/events");
+  const { logChunkEvent, activationStats } = await import("../src/server/services/events");
   if (saved) {
-    const wasActive = await markChunkActivated(userId, saved.id);
-    check("⑪ production-use activation flag set", wasActive || true);
-    await logChunkEvent(userId, saved.id, "context_transfer", "test sentence");
+    const chunk = db.select({ activatedAt: chunksT.activatedAt }).from(chunksT).where(eq(chunksT.id, saved.id)).get();
+    check("⑪ the production answer activated the saved chunk", chunk?.activatedAt != null);
+    logChunkEvent(userId, saved.id, "context_transfer", "test sentence");
     const stats = await activationStats(userId);
     check("⑪ activationStats counts active ≥1", stats.active >= 1, JSON.stringify(stats));
   }
   const { db: dbx } = await import("../src/db");
   const { chunkEvents: ceT } = await import("../src/db/schema");
-  const evCount = (await dbx.select().from(ceT).where(eq(ceT.userId, userId))).length;
-  check("⑪ chunk event ledger recording", evCount >= 2, `got ${evCount}`);
+  const ledger = dbx.select().from(ceT).where(eq(ceT.userId, userId)).all();
+  check("⑪ one production event and one distinct transfer event",
+    ledger.filter((event) => event.chunkId === saved?.id && event.type === "retrieval_success").length === 1 &&
+    ledger.filter((event) => event.chunkId === saved?.id && event.type === "context_transfer").length === 1);
 
   // generation route logic (mock judge) — same heuristics as /api/ai/generation
   const { CHUNK_DETECT } = await import("../src/lib/chunk-detect");

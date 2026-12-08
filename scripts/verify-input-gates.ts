@@ -4,6 +4,7 @@
  * use nonexistent ids so they terminate at a 404 without writing anything. */
 import { POST as analyzePost } from "../src/app/api/content/analyze/route";
 import { POST as reviewAnswerPost } from "../src/app/api/review/answer/route";
+import { POST as issueReviewPost } from "../src/app/api/review/queue/route";
 import { POST as ieltsTaskPost } from "../src/app/api/ielts/task/route";
 import { POST as generationPost } from "../src/app/api/ai/generation/route";
 
@@ -51,8 +52,8 @@ async function main() {
     (await status(reviewAnswerPost, { retrievalItemId: 999999, mode: "production", response: LONG })) === 400,
   );
   check(
-    "review: well-formed unknown item → 404 (gate passed, no write)",
-    (await status(reviewAnswerPost, { retrievalItemId: 999999, mode: "production", response: "ok" })) === 404,
+    "review: well-formed unknown item cannot be issued → 404",
+    (await status(issueReviewPost, { retrievalItemId: 999999 })) === 404,
   );
 
   // ── POST /api/ielts/task ─────────────────────────────────────────────────

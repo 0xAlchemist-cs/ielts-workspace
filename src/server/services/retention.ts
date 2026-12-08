@@ -1,19 +1,17 @@
 import { and, eq, isNull, sql, gte, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { retrievalItems, reviewHistory, chunks, errors, vocabularies, wrongPracticeLog } from "@/db/schema";
+import { retrievalItems, reviewHistory, chunks, errors, vocabularies, grammarPatterns, wrongPracticeLog } from "@/db/schema";
 import type { Chunk, ErrorRow, RetrievalItem, Vocabulary } from "@/db/schema";
 import { holisticStrength } from "@/lib/retrieval-engine";
 import { CHUNK_DETECT } from "@/lib/chunk-detect";
 import { recordEvent } from "@/server/services/progress";
 import { plural } from "@/lib/plural";
 import { logChunkEvent, markChunkActivated } from "@/server/services/events";
-import { gradeRetrieval } from "@/lib/grading";
-import type { GradeTarget } from "@/lib/grading";
+import { gradeRetrieval, type GradeTarget } from "@/lib/grading";
 import type { ReviewMode, ModuleContext, ItemLearningState } from "@/lib/types";
 import { advanceState, decideFormat, formatForServedMode } from "@/lib/retrieval-engine";
-import { advanceErrorStatus } from "@/server/services/learning-profile";
+import { nextErrorStreak } from "@/lib/error-lifecycle";
 import { asLearner, type LearnerRef } from "@/server/services/learner";
-import { recordServedReview, consumeServedReview, peekServedReview as peekServedMode } from "@/server/services/served-review";
 
 const DAY = 86_400_000;
 
@@ -347,9 +345,6 @@ export async function generateReviewQueue(
       distractors,
     });
     if (qi) {
-      // the served format is a credential: /api/review/answer will only
-      // accept a submission matching it (step-02 integrity contract)
-      recordServedReview(userId, e.item.id, e.mode);
       queue.push(qi);
     }
   }
@@ -471,48 +466,54 @@ function errorPairCoherent(wrongForm: string | null, correctForm: string | null)
   return w.some((t) => cs.has(t));
 }
 
-/** ── Submit a review with retention-aware processing ────────────────────── */
-export async function submitRetentionReview(
+type ReviewTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export function submitRetentionReview(
   userId: number,
   retrievalItemId: number,
   mode: ReviewMode,
   response: string,
   context: ModuleContext = "review",
-  opts: { advanceError?: boolean } = {},
-): Promise<{
-  quality: 0 | 3 | 5;
-  correct: boolean;
-  verdict: string;
-  targetAnswer: string;
-  retentionScore: number;
-  strength: number;
-  category: string;
-  isRetentionCheck: boolean;
-  forgettingDetected: boolean;
-} | null> {
-  const rows = await db.select().from(retrievalItems)
-    .where(and(eq(retrievalItems.id, retrievalItemId), eq(retrievalItems.userId, userId)))
-    .limit(1);
-  if (!rows.length) return null;
-  const item = rows[0];
+) {
+  return db.transaction((tx) => {
+    const item = tx.select().from(retrievalItems)
+      .where(and(eq(retrievalItems.id, retrievalItemId), eq(retrievalItems.userId, userId))).get();
+    if (!item) return null;
+    const { itemId, itemType } = item;
+    switch (itemType) {
+      case "chunk": {
+        const chunk = tx.select({ text: chunks.text }).from(chunks).where(eq(chunks.id, itemId)).get();
+        return chunk ? writeRetentionReview(tx, item, { itemType, chunkText: chunk.text }, mode, response, context) : null;
+      }
+      case "vocab": {
+        const word = tx.select({ headword: vocabularies.headword }).from(vocabularies).where(eq(vocabularies.id, itemId)).get();
+        return word ? writeRetentionReview(tx, item, { itemType, headword: word.headword, exactMatch: mode === "recognition" }, mode, response, context) : null;
+      }
+      case "error": {
+        const error = tx.select().from(errors).where(and(eq(errors.id, itemId), eq(errors.userId, userId))).get();
+        return error ? writeRetentionReview(tx, item, { ...error, itemType }, mode, response, context, error) : null;
+      }
+      default: {
+        const pattern = tx.select({ text: grammarPatterns.pattern }).from(grammarPatterns).where(eq(grammarPatterns.id, itemId)).get();
+        return pattern ? writeRetentionReview(tx, item, { itemType, chunkText: pattern.text }, mode, response, context) : null;
+      }
+    }
+  }, { behavior: "immediate" });
+}
 
-  // Build grading target
-  let target: GradeTarget = { itemType: item.itemType as GradeTarget["itemType"] };
-  if (item.itemType === "chunk") {
-    const c = (await db.select().from(chunks).where(eq(chunks.id, item.itemId)).limit(1))[0];
-    if (c) target = { itemType: "chunk", chunkText: c.text, pattern: c.pattern, examples: c.examples };
-  } else if (item.itemType === "vocab") {
-    const v = (await db.select().from(vocabularies).where(eq(vocabularies.id, item.itemId)).limit(1))[0];
-    if (v) target = { itemType: "vocab", headword: v.headword, exactMatch: mode === "recognition" };
-  } else if (item.itemType === "error") {
-    const e = (await db.select().from(errors).where(eq(errors.id, item.itemId)).limit(1))[0];
-    if (e) target = { itemType: "error", wrongForm: e.wrongForm, correctForm: e.correctForm };
-  }
-
+export function writeRetentionReview(
+  tx: ReviewTransaction,
+  item: RetrievalItem,
+  target: GradeTarget,
+  mode: ReviewMode,
+  response: string,
+  context: ModuleContext = "review",
+  errorToAdvance?: ErrorRow,
+) {
+  const { userId, itemId, itemType } = item;
   const grade = gradeRetrieval(target, response);
   const now = Date.now();
 
-  // SM-2 update
   let { easeFactor, intervalDays } = item;
   let successCount = item.successCount;
   let failCount = item.failCount;
@@ -527,28 +528,15 @@ export async function submitRetentionReview(
     failCount++;
   }
 
-  // Learning state advancement — keyed to the mode this exercise was
-  // actually graded under, NOT a fresh decideFormat() guess. decideFormat
-  // describes the ladder position and can disagree with the served format
-  // (anti-pattern rotation serves plain production to a usage-state item);
-  // advancing with its stateAfterSuccess turned ordinary production into
-  // fake "transfer" progress and vice versa (step-02 fix). Internal callers
-  // (review queue, wrong→practice sessions, writing/speaking routes) vouch
-  // for the mode they pass; the HTTP boundary enforces the credential.
-  const ls = item.learningState ?? {
-    state: "exposure" as const, achievedAt: {}, contexts: [],
-    productionHits: 0, productionMisses: 0, contextualHits: 0, contextualMisses: 0,
-  };
-  const format = formatForServedMode(item.itemType as "chunk", mode);
+  const ls = item.learningState;
+  const format = formatForServedMode(itemType, mode);
   const newLs = advanceState(ls, format, grade.quality, context);
 
-  // ── Retention processing ────────────────────────────────────────────────
   const isRetentionCheck = mode === "retention_check";
   const wasSuccessfulBefore = item.successCount >= 1;
   const forgettingDetected = grade.quality === 0 && wasSuccessfulBefore &&
     ["retrieval", "usage", "transfer", "retention"].includes(ls.state);
 
-  // Compute retention score
   const lastSuccessAt = grade.quality >= 3 ? now : ls.lastProductionAt ?? ls.lastContextualAt ?? null;
   const crossCtx = ls.contexts.length >= 2 ? (item.retentionScore >= 50 ? 1 : 0) + (ls.contexts.length - 1) : 0;
   const delayed = grade.quality >= 3 && isRetentionCheck ? 1 : 0;
@@ -561,69 +549,54 @@ export async function submitRetentionReview(
     forgettingDetected,
   });
 
-  // Retention check interval escalation
   let checkInterval = item.retentionCheckInterval;
   let lastCheckAt = item.lastRetentionCheckAt;
   if (isRetentionCheck) {
     lastCheckAt = now;
-    checkInterval = grade.quality >= 3 ? nextCheckInterval(checkInterval) : 7; // reset to 7 on failure
+    checkInterval = grade.quality >= 3 ? nextCheckInterval(checkInterval) : 7;
   }
 
   const strength = holisticStrength(newLs);
 
-  // Persist
-  await db.update(retrievalItems).set({
-    easeFactor, intervalDays, dueAt: now + intervalDays * DAY,
+  const dueAt = now + intervalDays * DAY;
+  tx.update(retrievalItems).set({
+    easeFactor, intervalDays, dueAt,
     successCount, failCount, lastQuality: grade.quality,
-    learningState: newLs,
-    retentionScore,
-    lastRetentionCheckAt: lastCheckAt,
-    retentionCheckInterval: checkInterval,
+    learningState: newLs, retentionScore,
+    lastRetentionCheckAt: lastCheckAt, retentionCheckInterval: checkInterval,
     forgettingDetected: forgettingDetected ? 1 : 0,
-  }).where(eq(retrievalItems.id, item.id));
+  }).where(eq(retrievalItems.id, item.id)).run();
 
-  // Denormalize to entity
-  if (item.itemType === "chunk") {
-    await db.update(chunks).set({ retrievalStrength: strength, lastReviewAt: now }).where(eq(chunks.id, item.itemId));
-    if (forgettingDetected) {
-      await logChunkEvent(userId, item.itemId, "retrieval_attempt", "FORGETTING_DETECTED");
+  if (itemType === "chunk") {
+    tx.update(chunks).set({ retrievalStrength: strength, lastReviewAt: now }).where(eq(chunks.id, itemId)).run();
+    if (mode === "production" || forgettingDetected) {
+      logChunkEvent(userId, itemId, grade.quality >= 3 ? "retrieval_success" : "retrieval_attempt",
+        forgettingDetected ? "FORGETTING_DETECTED" : response);
     }
     if (grade.quality === 5 && (mode === "production" || mode === "retention_check")) {
-      await markChunkActivated(userId, item.itemId);
+      markChunkActivated(userId, itemId);
     }
-  } else if (item.itemType === "vocab") {
-    await db.update(vocabularies).set({ retrievalStrength: strength, lastReviewAt: now }).where(eq(vocabularies.id, item.itemId));
+  } else if (itemType === "vocab") {
+    tx.update(vocabularies).set({ retrievalStrength: strength, lastReviewAt: now }).where(eq(vocabularies.id, itemId)).run();
   }
 
-  // Record history
-  await db.insert(reviewHistory).values({
+  tx.insert(reviewHistory).values({
     retrievalItemId: item.id, userId, mode,
-    prompt: item.itemType, expected: grade.targetAnswer,
+    prompt: itemType, expected: grade.targetAnswer,
     userResponse: response, correct: grade.correct ? 1 : 0, quality: grade.quality,
-  });
-
-  // Error lifecycle. This is the path an error item is actually answered on,
-  // so it is where a mistake moves active → improving → stable → resolved and
-  // where a miss sends it back. The ladder was wired only to the legacy
-  // submitReview() (exercised by suites alone), so in production no error
-  // ever left "active". Wrong→practice sessions opt out: their contract is
-  // that the original error row is never modified.
-  if (item.itemType === "error" && opts.advanceError !== false) {
-    await advanceErrorStatus(userId, item.itemId, grade.quality);
+  }).run();
+  if (errorToAdvance) {
+    tx.update(errors).set({
+      ...nextErrorStreak(errorToAdvance, grade.quality),
+      lastSeenAt: now,
+      ...(grade.quality === 0 ? { failedCount: errorToAdvance.failedCount + 1, occurrenceCount: errorToAdvance.occurrenceCount + 1 } : {}),
+    }).where(eq(errors.id, errorToAdvance.id)).run();
   }
-
-  // A submission matching the served credential consumes it — the same card
-  // cannot be replayed as a privileged mode a second time. (A plain
-  // production submission, e.g. from a lab embed, leaves a differing
-  // credential in place for the queued card itself.)
-  if (peekServedMode(userId, retrievalItemId) === mode) {
-    consumeServedReview(userId, retrievalItemId);
-  }
-
-  if (grade.quality >= 3) await recordEvent(userId, "retrieved");
+  if (grade.quality >= 3) recordEvent(userId, "retrieved");
 
   return {
     ...grade,
+    intervalDays,
     retentionScore,
     strength,
     category: isRetentionCheck ? "retention_check" : "standard",

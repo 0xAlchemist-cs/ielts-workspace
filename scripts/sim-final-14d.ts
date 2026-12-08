@@ -1,10 +1,10 @@
+import { submitRetentionReview } from "../src/server/services/retention";
 /** Final-audit 14-day simulation (Phase 20) + memory aggregation perf (Phase 30).
  *  One isolated learner through the documented D0–D14 script; per day snapshot
  *  exam/CEFR/memory/readiness/planner/queue + outcomes. Self-cleaning. */
 import { eq } from "drizzle-orm";
 import { db } from "../src/db";
 import { chunks as chunksT, ieltsAttempts, learningProfiles, retrievalItems, users } from "../src/db/schema";
-import { submitReview } from "../src/server/services/retrieval";
 import { generateReviewQueue } from "../src/server/services/retention";
 import { buildDailyPlan } from "../src/server/services/planner";
 import { buildLearningMemory } from "../src/server/services/learning-memory";
@@ -98,44 +98,44 @@ async function main() {
 
   const d0 = await mk();
   await snap(0, "new item");
-  await submitReview(userId, d0.id, "production", answer(d0.text, false));
+  await submitRetentionReview(userId, d0.id, "production", answer(d0.text, false));
   await snap(1, "retrieval failure");
   await due(d0.id);
-  await submitReview(userId, d0.id, "production", d0.text);
+  await submitRetentionReview(userId, d0.id, "production", d0.text);
   await snap(2, "retry success");
   const d3 = await mk();
-  await submitReview(userId, d3.id, "production", d3.text);
+  await submitRetentionReview(userId, d3.id, "production", d3.text);
   await snap(3, "new material");
   await db.insert(ieltsAttempts).values({ userId, taskId: 1, mode: "learning", responses: { taskSkill: "reading" }, score: 60, band: 6.0 } as typeof ieltsAttempts.$inferInsert);
   await snap(4, "writing use (exam attempt)");
   await due(items[0]);
-  await submitReview(userId, items[0], "production", d0.text);
+  await submitRetentionReview(userId, items[0], "production", d0.text);
   await snap(5, "retrieval success");
   await snap(6, "missed day (no action)");
   await due(items[0]);
-  await submitReview(userId, items[0], "production", d0.text);
+  await submitRetentionReview(userId, items[0], "production", d0.text);
   await snap(7, "return");
   const d8 = await mk();
   await db.update(retrievalItems).set({ failCount: 3 }).where(eq(retrievalItems.id, d8.id));
   await snap(8, "new weak item");
   await due(items[1] ?? items[0]);
-  await submitReview(userId, items[1] ?? items[0], "context_transfer", d3.text);
+  await submitRetentionReview(userId, items[1] ?? items[0], "context_transfer", d3.text);
   await snap(9, "transfer");
   await dueAgo(items[0], 30);
-  await submitReview(userId, items[0], "production", "wrong on purpose");
+  await submitRetentionReview(userId, items[0], "production", "wrong on purpose");
   await snap(10, "delayed failure");
   await db.update(retrievalItems).set({ dueAt: Date.now() - 1000 }).where(eq(retrievalItems.userId, userId));
   const q = await generateReviewQueue(userId, 5);
-  for (const e of q.slice(0, 2)) await submitReview(userId, e.retrievalItemId, e.mode, e.expected);
+  for (const e of q.slice(0, 2)) await submitRetentionReview(userId, e.retrievalItemId, e.mode, e.expected);
   await snap(11, "rescue review");
   await due(items[0]);
-  await submitReview(userId, items[0], "production", d0.text);
+  await submitRetentionReview(userId, items[0], "production", d0.text);
   await snap(12, "successful retrieval");
   const d13 = await mk();
-  await submitReview(userId, d13.id, "production", d13.text);
+  await submitRetentionReview(userId, d13.id, "production", d13.text);
   await snap(13, "new article");
   await dueAgo(items[0], 90);
-  await submitReview(userId, items[0], "retention_check", d0.text);
+  await submitRetentionReview(userId, items[0], "retention_check", d0.text);
   await snap(14, "retention");
 
   log.push("", "## Verdict inputs", "- modes/challenges/readiness evolved per-day (see lines above)", "- no crash, no negative interval (asserted by test:data)");

@@ -1,5 +1,7 @@
 "use client";
 
+import { useReviewAnswer } from "@/hooks/review-answer";
+
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { markStepAction, logEventAction } from "@/app/actions";
@@ -664,15 +666,13 @@ function RecallCard({ target, onNext, last }: { target: LabTarget; onNext: () =>
   const [ctxResult, setCtxResult] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const review = useReviewAnswer();
+
   const submitZh = async (skip = false) => {
     if (busy) return;
     setBusy(true);
-    const res = await fetch("/api/review/answer", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ retrievalItemId: target.retrievalItemId, mode: "production", response: skip ? "" : zhAnswer }),
-    });
-    setZhResult(await res.json());
+    const grade = await review.submit(target.retrievalItemId, skip ? "" : zhAnswer);
+    if (grade) setZhResult(grade);
     setBusy(false);
   };
 
@@ -698,6 +698,7 @@ function RecallCard({ target, onNext, last }: { target: LabTarget; onNext: () =>
             placeholder="Say it out loud first, then type the English… 先说出声，再打出来"
             className={`${inputCls} resize-none text-[15px]`}
           />
+          {review.error && <p role="alert" className="text-sm text-err-text"><T {...review.error} /></p>}
           <div className="flex items-center gap-2.5">
             <button onClick={() => submitZh()} disabled={busy || !zhAnswer.trim()} className={btn.primary}>
               {busy ? <T en="Checking…" zh="检查中…" /> : <T en="Submit ⏎" zh="提交 ⏎" />}

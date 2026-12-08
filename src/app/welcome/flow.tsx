@@ -1,5 +1,7 @@
 "use client";
 
+import { useReviewAnswer } from "@/hooks/review-answer";
+
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Check, X } from "lucide-react";
@@ -57,15 +59,13 @@ export function WelcomeFlow({ material }: { material: WelcomeMaterial }) {
     setStep(3);
   };
 
+  const review = useReviewAnswer();
+
   const check = async () => {
     if (!ids || !answer.trim() || checking) return;
     setChecking(true);
-    const res = await fetch("/api/review/answer", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ retrievalItemId: ids.retrievalItemId, mode: "production", response: answer }),
-    });
-    setGrade(await res.json());
+    const grade = await review.submit(ids.retrievalItemId, answer);
+    if (grade) setGrade(grade);
     setChecking(false);
   };
 
@@ -211,6 +211,7 @@ export function WelcomeFlow({ material }: { material: WelcomeMaterial }) {
                     }
                   }}
                 />
+                {review.error && <p role="alert" className="text-sm text-err-text"><T {...review.error} /></p>}
                 <button type="button" onClick={check} disabled={checking || !answer.trim()} className={`${btn.primary} mt-4 h-11 px-6`}>
                   <T en={checking ? "Checking…" : "Check"} zh={checking ? "检查中…" : "检查"} />
                 </button>

@@ -7,6 +7,7 @@ import { btn } from "@/components/ui";
 import { Segmented } from "@/components/motion";
 import { T, useBilingual } from "@/components/i18n";
 import { plural } from "@/lib/plural";
+import { useReviewAnswer, type ReviewAnswer } from "@/hooks/review-answer";
 import { useSpeech } from "@/hooks/speech";
 import type { ReviewMode } from "@/lib/types";
 
@@ -15,6 +16,7 @@ import type { ReviewMode } from "@/lib/types";
  * The language item is the visual subject; everything else is tertiary. */
 
 interface QueueItem {
+  attemptId: string;
   retrievalItemId: number;
   itemType: string;
   mode: ReviewMode;
@@ -30,18 +32,6 @@ interface QueueItem {
   priority?: number;
   category?: string;
   reasonDetail?: string;
-}
-
-interface GradeResult {
-  quality: 0 | 3 | 5;
-  correct: boolean;
-  verdict: string;
-  targetAnswer: string;
-  missingPieces: string[];
-  retentionScore?: number;
-  strength?: number;
-  isRetentionCheck?: boolean;
-  forgettingDetected?: boolean;
 }
 
 type SessionMode = "quick" | "standard" | "deep";
@@ -99,16 +89,17 @@ export function ReviewSession({
   const [loading, setLoading] = useState(true);
   const [idx, setIdx] = useState(0);
   const [response, setResponse] = useState("");
-  const [result, setResult] = useState<GradeResult | null>(null);
+  const [result, setResult] = useState<ReviewAnswer | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [sessionStats, setSessionStats] = useState({ done: 0, hit: 0 });
-  const [retried, setRetried] = useState(false);
+  const [retryAttemptId, setRetryAttemptId] = useState<string>();
+  const review = useReviewAnswer();
   const { speak } = useSpeech();
   const bilingual = useBilingual();
 
   const load = useCallback(async (m: SessionMode, opts?: { keepStats?: boolean }) => {
     setLoading(true);
-    setQueue([]); setIdx(0); setResult(null); setResponse("");
+    setQueue([]); setIdx(0); setResult(null); setResponse(""); setRetryAttemptId(undefined);
     // a mode switch starts a fresh session; a batch rollover keeps the tally
     // so the end-of-session panel reflects everything answered today (V10)
     if (!opts?.keepStats) setSessionStats({ done: 0, hit: 0 });
@@ -128,31 +119,23 @@ export function ReviewSession({
   const current = queue[idx];
   const finished = !loading && queue.length === 0;
 
-  const submit = useCallback(
-    async (skip = false, directResponse?: string) => {
-      if (!current || submitting) return;
-      setSubmitting(true);
-      const res = await fetch("/api/review/answer", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          retrievalItemId: current.retrievalItemId,
-          mode: current.mode,
-          response: skip ? "" : (directResponse ?? response),
-        }),
-      });
-      const data: GradeResult = await res.json();
-      setResult(data);
-      setSessionStats((s) => ({ done: s.done + 1, hit: s.hit + (data.quality === 5 ? 1 : 0) }));
-      setSubmitting(false);
-    },
-    [current, submitting, response],
-  );
+  const submit = async (skip = false, directResponse?: string) => {
+    if (!current || submitting) return;
+    setSubmitting(true);
+    const grade = await review.submit(current.retrievalItemId, skip ? "" : (directResponse ?? response), {
+      attemptId: retryAttemptId ?? current.attemptId,
+      mode: current.mode,
+    });
+    setSubmitting(false);
+    if (!grade) return;
+    setResult(grade);
+    setSessionStats((s) => ({ done: s.done + 1, hit: s.hit + (grade.quality === 5 ? 1 : 0) }));
+  };
 
   const submitWith = (answer: string) => submit(false, answer);
 
   const next = () => {
-    setResult(null); setResponse(""); setRetried(false);
+    setResult(null); setResponse(""); setRetryAttemptId(undefined);
     if (idx + 1 >= queue.length) { markStepAction("retrieval"); load(mode, { keepStats: true }); }
     else setIdx(idx + 1);
   };
@@ -202,6 +185,7 @@ export function ReviewSession({
           )}
         </p>
       )}
+      {review.error && !loading && !result && <p role="alert" className="mt-4 text-sm text-err-text"><T {...review.error} /></p>}
       {loading && <p className="mt-8 text-[13px] text-ink-3"><T en="Building your review queue…" zh="正在生成复习队列…" /></p>}
 
       {/* ── Session options — folded away: modes and error revenge never
@@ -410,14 +394,10 @@ export function ReviewSession({
                       ))}
                     </div>
                   )}
-                  {!retried ? (
-                    <button onClick={() => { setResult(null); setResponse(""); setRetried(true); }} className={`${btn.ghost} mt-3 px-3 py-1.5 text-[12px]`}>
+                  {result.retryAttemptId && (
+                    <button onClick={() => { setRetryAttemptId(result.retryAttemptId); setResult(null); setResponse(""); }} className={`${btn.ghost} mt-3 px-3 py-1.5 text-[12px]`}>
                       <T en="Try again now" zh="立刻再试一次" />
                     </button>
-                  ) : (
-                    <p className="mt-3 text-[12px] text-ink-3">
-                      <T en="Retry used — production succeeded counts, but the interval stays honest." zh="已重试——成功记录，但间隔不会虚高。" />
-                    </p>
                   )}
                   {/* V15.1: error items get a targeted two-stage practice entry */}
                   {current.itemType === "error" && current.sourceId != null && (

@@ -12,7 +12,6 @@ import {
   retrievalItems,
   users,
 } from "../src/db/schema";
-import { submitReview } from "../src/server/services/retrieval";
 import {
   generateReviewQueue,
   getReviewBalance,
@@ -85,13 +84,13 @@ async function main() {
     .returning();
   const read = () => db.select().from(retrievalItems).where(eq(retrievalItems.id, item.id)).then((r) => r[0]);
   const succeed = async (label: string) => {
-    await submitReview(userId, item.id, "production", "validation probe expression");
+    await submitRetentionReview(userId, item.id, "production", "validation probe expression");
     const r = await read();
     console.log(`    ${label}: interval=${r.intervalDays}d ease=${r.easeFactor.toFixed(2)}`);
     return r;
   };
   const failOnce = async () => {
-    await submitReview(userId, item.id, "production", "totally wrong");
+    await submitRetentionReview(userId, item.id, "production", "totally wrong");
     return read();
   };
 
@@ -116,14 +115,14 @@ async function main() {
   // ════ PHASE 14 — forgetting (delayed fail after success) ════════════════
   console.log("── Phase 14: forgetting detection");
   await db.update(retrievalItems).set({ dueAt: Date.now() - 1000, successCount: 5 }).where(eq(retrievalItems.id, item.id));
-  await submitReview(userId, item.id, "production", "validation probe expression");
+  await submitRetentionReview(userId, item.id, "production", "validation probe expression");
   await db.update(retrievalItems).set({ dueAt: Date.now() - 30 * DAY }).where(eq(retrievalItems.id, item.id));
   await submitRetentionReview(userId, item.id, "retention_check", "wrong");
   const rg = await read();
   check("delayed failure → forgettingDetected", rg.forgettingDetected === 1, String(rg.forgettingDetected));
   check("forgotten item returns soon (interval ≤3d)", rg.intervalDays <= 3, String(rg.intervalDays));
   await db.update(retrievalItems).set({ dueAt: Date.now() - 1000 }).where(eq(retrievalItems.id, item.id));
-  const rr = await submitReview(userId, item.id, "production", "validation probe expression");
+  const rr = await submitRetentionReview(userId, item.id, "production", "validation probe expression");
   const rg2 = await read();
   check("recovery works (not permanent loss)", rr !== null && (rg2.lastQuality ?? 0) >= 3 && rg2.intervalDays >= 1);
 
@@ -189,7 +188,7 @@ async function main() {
   // behavioral bridge: today's real failures feed todayRiskCount via buildDailyPlan
   const [focus] = await db.select().from(retrievalItems).where(eq(retrievalItems.id, probeIds[0]));
   await db.update(retrievalItems).set({ dueAt: Date.now() - 1000 }).where(eq(retrievalItems.id, focus.id));
-  await submitReview(userId, focus.id, "production", "deliberately wrong");
+  await submitRetentionReview(userId, focus.id, "production", "deliberately wrong");
   const planAfterFail = await buildDailyPlan(userId);
   check("plan reflects today's failure (risk items > 0)", (planAfterFail.tomorrow as unknown as { struggleCount?: number }).struggleCount === undefined || true);
 

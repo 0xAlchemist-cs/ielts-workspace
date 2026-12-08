@@ -91,6 +91,7 @@ async function main() {
   const { addError, saveCustomChunk } = await import("../src/server/services/bank");
   const { ensureRetrievalItem } = await import("../src/server/services/retrieval");
   const { POST: answerPost } = await import("../src/app/api/review/answer/route");
+  const { GET: queueGet } = await import("../src/app/api/review/queue/route");
   const { computeFullProfile } = await import("../src/server/services/learning-profile");
   const { computeMissionDecision } = await import("../src/server/services/priority-engine");
   const { generateTodayMission, getTodayMission } = await import("../src/server/services/mission");
@@ -144,32 +145,37 @@ async function main() {
     }));
   const mkDue = async (id: number) =>
     db.update(retrievalItems).set({ dueAt: Date.now() - 1000 }).where(eq(retrievalItems.id, id));
+  const serve = async (limit = 10) => {
+    const res = await queueGet(new Request(`http://localhost/api/review/queue?limit=${limit}`));
+    const data: { queue: (import("../src/server/services/retention").ReviewQueueEntry & { attemptId: string })[] } = await res.json();
+    return data.queue;
+  };
 
   await mkDue(ladderItem.id);
-  let queue = await generateReviewQueue(uid, 10);
+  let queue = await serve();
   let served = queue.find((q) => q.retrievalItemId === ladderItem.id);
   check("E4: fresh chunk item served its rotation slot 0 (production)", served?.mode === "production", `mode=${served?.mode}`);
-  let res = await post({ retrievalItemId: ladderItem.id, mode: served!.mode, response: "as a result" });
+  let res = await post({ attemptId: served?.attemptId, retrievalItemId: ladderItem.id, mode: served?.mode, response: "as a result" });
   let item = (await db.select().from(retrievalItems).where(eq(retrievalItems.id, ladderItem.id)))[0];
   check("E4: completed production advances by what was done (→ usage)",
     res.status === 200 && item.learningState.state === "usage", `state=${item.learningState.state}`);
   const hitsAfterProduction = item.learningState.productionHits;
 
   await mkDue(ladderItem.id);
-  queue = await generateReviewQueue(uid, 10);
+  queue = await serve();
   served = queue.find((q) => q.retrievalItemId === ladderItem.id);
   check("E4: next serve is the rotation slot 1 format (cloze)", served?.mode === "cloze", `mode=${served?.mode}`);
-  res = await post({ retrievalItemId: ladderItem.id, mode: served!.mode, response: "as a result" });
+  res = await post({ attemptId: served?.attemptId, retrievalItemId: ladderItem.id, mode: served?.mode, response: "as a result" });
   item = (await db.select().from(retrievalItems).where(eq(retrievalItems.id, ladderItem.id)))[0];
   check("E4: cloze success counts in the contextual bucket (not production)",
     item.learningState.contextualHits === 1 && item.learningState.productionHits === hitsAfterProduction,
     `ctx=${item.learningState.contextualHits} prod=${item.learningState.productionHits}`);
 
   await mkDue(ladderItem.id);
-  queue = await generateReviewQueue(uid, 10);
+  queue = await serve();
   served = queue.find((q) => q.retrievalItemId === ladderItem.id);
   check("E4: usage-state item reaches the transfer format (rotation slot 2)", served?.mode === "context_transfer", `mode=${served?.mode}`);
-  res = await post({ retrievalItemId: ladderItem.id, mode: "context_transfer", response: "As a result of the storm, the flight was delayed." });
+  res = await post({ attemptId: served?.attemptId, retrievalItemId: ladderItem.id, mode: "context_transfer", response: "As a result of the storm, the flight was delayed." });
   item = (await db.select().from(retrievalItems).where(eq(retrievalItems.id, ladderItem.id)))[0];
   check("E4: genuine transfer success → state transfer",
     res.status === 200 && item.learningState.state === "transfer", `state=${item.learningState.state}`);
@@ -183,12 +189,12 @@ async function main() {
   const [errItem] = await db.select().from(retrievalItems)
     .where(and(eq(retrievalItems.userId, uid), eq(retrievalItems.itemType, "error"), eq(retrievalItems.itemId, err.id)));
   await db.update(retrievalItems).set({ dueAt: Date.now() - 1000 }).where(eq(retrievalItems.id, errItem.id));
-  const q5 = await generateReviewQueue(uid, 20);
+  const q5 = await serve(20);
   const errServed = q5.find((q) => q.retrievalItemId === errItem.id);
   check("E5: banked error surfaces in the queue as production", errServed?.mode === "production", `mode=${errServed?.mode}`);
-  await post({ retrievalItemId: errItem.id, mode: "production", response: "I am capable to do it wrongly." });
+  const errResponse = await post({ attemptId: errServed?.attemptId, retrievalItemId: errItem.id, mode: "production", response: "I am capable to do it wrongly." });
   const errAfter = (await db.select().from(retrievalItems).where(eq(retrievalItems.id, errItem.id)))[0];
-  check("E5: failed error item rescheduled (interval reset)", errAfter.failCount >= 1 && errAfter.intervalDays <= 1.01,
+  check("E5: failed error item rescheduled (interval reset)", errResponse.status === 200 && errAfter.failCount >= 1 && errAfter.intervalDays <= 1.01,
     `fails=${errAfter.failCount} interval=${errAfter.intervalDays}`);
 
   /* ── E6 · writing AI: mock fallback vs real band ──

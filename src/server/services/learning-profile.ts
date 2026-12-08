@@ -1,10 +1,9 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { contentHistory, errors } from "@/db/schema";
+import { contentHistory } from "@/db/schema";
 import type { ErrorCategory, ErrorStatus } from "@/lib/types";
 import { plural } from "@/lib/plural";
 import { isMockFeedback } from "@/lib/evidence";
-import { nextErrorStreak } from "@/lib/error-lifecycle";
 import { asLearner, type LearnerRef } from "@/server/services/learner";
 
 /* ── Error Pattern Detection ────────────────────────────────────────────────
@@ -99,31 +98,6 @@ export async function detectErrorPatterns(ref: LearnerRef): Promise<ErrorPattern
   }
 
   return [...grouped.values()].sort((a, b) => b.occurrences - a.occurrences).slice(0, 8);
-}
-
-/* ── Error Lifecycle Management — the transition itself is pure
- * (src/lib/error-lifecycle.ts); this applies it to one stored mistake ────── */
-
-export async function advanceErrorStatus(
-  userId: number,
-  errorId: number,
-  quality: 0 | 3 | 5,
-): Promise<void> {
-  const [err] = await db
-    .select()
-    .from(errors)
-    .where(and(eq(errors.id, errorId), eq(errors.userId, userId)))
-    .limit(1);
-  if (!err) return;
-
-  const streak = nextErrorStreak(err, quality);
-  const updates: Partial<typeof errors.$inferInsert> = { lastSeenAt: Date.now(), ...streak };
-  if (quality === 0) {
-    updates.failedCount = err.failedCount + 1;
-    updates.occurrenceCount = err.occurrenceCount + 1;
-  }
-
-  await db.update(errors).set(updates).where(eq(errors.id, errorId));
 }
 
 /* ── Dynamic Learning Profile ──────────────────────────────────────────────

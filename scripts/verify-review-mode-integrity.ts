@@ -72,11 +72,13 @@ function check(name: string, ok: boolean, detail = "") {
 }
 
 async function main() {
-  const { db } = await import("../src/db");
-  const { users, learningProfiles, appConfig, chunks, retrievalItems, reviewHistory } = await import("../src/db/schema");
+  const { db, sqlite } = await import("../src/db");
+  const { users, learningProfiles, appConfig, chunks, retrievalItems, reviewHistory, userProgress, dailyMissions } = await import("../src/db/schema");
   const { eq } = await import("drizzle-orm");
   const { generateReviewQueue, submitRetentionReview } = await import("../src/server/services/retention");
   const { POST: answerPost } = await import("../src/app/api/review/answer/route");
+  const { GET: queueGet, POST: issuePost } = await import("../src/app/api/review/queue/route");
+  type Card = import("../src/server/services/retention").ReviewQueueEntry & { attemptId: string };
 
   // getCurrentUser resolves the FIRST user of the active exam with a profile
   // row — give our test user both so route handlers authenticate.
@@ -184,6 +186,19 @@ async function main() {
     answerPost(new Request("http://localhost/api/review/answer", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }));
+  const servedCards = async (filter = "") => {
+    const res = await queueGet(new Request(`http://localhost/api/review/queue?limit=30&filter=${filter}`));
+    const data: { queue: Card[] } = await res.json();
+    return data.queue;
+  };
+  const issueProduction = async (itemId: number) => {
+    const res = await issuePost(new Request("http://localhost/api/review/queue", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ retrievalItemId: itemId }),
+    }));
+    if (!res.ok) throw new Error(`Could not issue practice card: ${res.status}`);
+    const data: { attemptId: string } = await res.json();
+    return data.attemptId;
+  };
   const res6 = await post({ retrievalItemId: r6.itemId, mode: "retention_check", response: "a double-edged sword" });
   check("R6: uncredentialed retention_check claim rejected (409)", res6.status === 409, `status=${res6.status}`);
   const st6 = await itemState(r6.itemId);
@@ -192,33 +207,43 @@ async function main() {
 
   /* ── R7 · HTTP: submitting a different mode than served → 409 ── */
   const r7 = await mkItem({ text: "a blessing in disguise", state: "usage" });
-  const q7 = await generateReviewQueue(uid, 30);
+  const q7 = await servedCards();
   const s7 = q7.find((x) => x.retrievalItemId === r7.itemId);
   check("R7: queue served production for the item", s7?.mode === "production", `served=${s7?.mode}`);
-  const res7 = await post({ retrievalItemId: r7.itemId, mode: "context_transfer", response: "a blessing in disguise" });
+  const res7 = await post({ attemptId: s7?.attemptId, retrievalItemId: r7.itemId, mode: "context_transfer", response: "a blessing in disguise" });
   check("R7: mode-swapped submission rejected (409)", res7.status === 409, `status=${res7.status}`);
   const st7 = await itemState(r7.itemId);
   check("R7: rejected swap did not advance the item",
     st7.learningState.state === "usage" && st7.successCount === 0, `state=${st7.learningState.state}`);
 
-  /* ── R8 · HTTP: plain production without a credential stays allowed ──
-   * (labs/welcome embed production cards outside the queue — compatibility) */
   const r8 = await mkItem({ text: "on the verge of", state: "retrieval" });
-  const res8 = await post({ retrievalItemId: r8.itemId, mode: "production", response: "on the verge of" });
+  const body8 = { retrievalItemId: r8.itemId, mode: "production", response: "on the verge of" };
+  const noCredential = await post(body8);
+  check("R8: a production answer without an issued attempt cannot write", noCredential.status === 409 && (await itemState(r8.itemId)).successCount === 0);
+  const issued8 = { ...body8, attemptId: await issueProduction(r8.itemId) };
+  const [res8, replay8] = await Promise.all([post(issued8), post(issued8)]);
   const st8 = await itemState(r8.itemId);
-  check("R8: uncredentialed production accepted (lab path, 200)", res8.status === 200, `status=${res8.status}`);
+  check("R8: an embedded production card succeeds exactly once",
+    [res8.status, replay8.status].sort().join(",") === "200,409" && st8.successCount === 1,
+    `status=${res8.status}/${replay8.status}, successes=${st8.successCount}`);
   check("R8: production success advances to usage only",
     st8.learningState.state === "usage", `state=${st8.learningState.state}`);
+  const later8 = await post({ ...body8, attemptId: await issueProduction(r8.itemId) });
+  check("R8: an independently issued card for the same item and answer still succeeds",
+    later8.status === 200 && (await itemState(r8.itemId)).successCount === 2);
 
   /* ── R8b · a queued card with a DIFFERENT served format still accepts a
    * lab-style production submission: read/listen embeds must never be
    * locked out by a leftover queue credential, and production only ever
    * advances conservatively (→ usage). */
   const r8b = await mkItem({ text: "against all odds", state: "usage", successes: 1 });
-  const q8b = await generateReviewQueue(uid, 30);
+  const q8b = await servedCards();
   const s8b = q8b.find((x) => x.retrievalItemId === r8b.itemId);
   check("R8b: queue served a non-production format for the item", s8b?.mode !== "production" && s8b != null, `served=${s8b?.mode}`);
-  const res8b = await post({ retrievalItemId: r8b.itemId, mode: "production", response: "against all odds" });
+  const res8b = await post({
+    attemptId: await issueProduction(r8b.itemId),
+    retrievalItemId: r8b.itemId, mode: "production", response: "against all odds",
+  });
   const st8b = await itemState(r8b.itemId);
   check("R8b: lab production over a cloze credential accepted (200)", res8b.status === 200, `status=${res8b.status}`);
   check("R8b: advanced conservatively to usage (not transfer)",
@@ -226,15 +251,58 @@ async function main() {
 
   /* ── R9 · HTTP: served retention_check through the real queue works ──
    * the guard must not break legitimate retention checks. */
-  const q9 = await generateReviewQueue(uid, 30, "retention");
+  const q9 = await servedCards("retention");
   const s9 = q9.find((x) => x.retrievalItemId === r6.itemId);
   check("R9: retention queue serves retention_check for the due item", s9?.mode === "retention_check", `served=${s9?.mode}`);
-  const res9 = await post({ retrievalItemId: r6.itemId, mode: "retention_check", response: "a double-edged sword" });
+  const res9 = await post({ attemptId: s9?.attemptId, retrievalItemId: r6.itemId, mode: "retention_check", response: "a double-edged sword" });
   const st9 = await itemState(r6.itemId);
   check("R9: credentialed retention_check accepted (200)", res9.status === 200, `status=${res9.status}`);
   check("R9: interval escalated 7 → 30 on success",
     st9.retentionCheckInterval === 30 && st9.lastRetentionCheckAt != null,
     `interval=${st9.retentionCheckInterval}`);
+  const grade9: { retryAttemptId?: string } = await res9.json();
+  check("R9: a delayed recall attempt does not grant an immediate retry credential", !grade9.retryAttemptId);
+
+  const fault = await mkItem({ text: "sooner or later", state: "retrieval" });
+  const { generateTodayMission } = await import("../src/server/services/mission");
+  await generateTodayMission(uid);
+  const fact = () => ({
+    item: db.select().from(retrievalItems).where(eq(retrievalItems.id, fault.itemId)).get(),
+    entity: db.select().from(chunks).where(eq(chunks.id, fault.chunkId)).get(),
+    history: db.select().from(reviewHistory).where(eq(reviewHistory.retrievalItemId, fault.itemId)).all(),
+    progress: db.select().from(userProgress).where(eq(userProgress.userId, uid)).get()?.metrics.retrieved ?? 0,
+    mission: db.select().from(dailyMissions).where(eq(dailyMissions.userId, uid)).get()?.counters.retrieved ?? 0,
+  });
+  const before = fact();
+  const faultBody = {
+    attemptId: await issueProduction(fault.itemId), retrievalItemId: fault.itemId, mode: "production", response: "sooner or later",
+  };
+  sqlite.exec("CREATE TEMP TRIGGER fail_review_counter BEFORE UPDATE ON daily_missions WHEN NEW.counters <> OLD.counters BEGIN SELECT RAISE(ABORT, 'simulated counter write failure'); END");
+  try {
+    const failed = await post(faultBody);
+    check("R10: a late counter failure rolls back rating, activation, history and both counters",
+      failed.status === 500 && JSON.stringify(fact()) === JSON.stringify(before));
+  } finally {
+    sqlite.exec("DROP TRIGGER fail_review_counter");
+  }
+  const retried = await post(faultBody);
+  const after = fact();
+  check("R10: the same credential is usable after rollback and commits a complete fact",
+    retried.status === 200 && after.item?.successCount === 1 && after.entity?.activatedAt != null &&
+    after.history.length === 1 && after.history[0]?.quality === 5 &&
+    after.progress === before.progress + 1 && after.mission === before.mission + 1);
+  check("R10: replay after the commit cannot change any part of the fact",
+    (await post(faultBody)).status === 409 && JSON.stringify(fact()) === JSON.stringify(after));
+
+  const teach = await mkItem({ text: "by the way", state: "retrieval" });
+  const teachCard = (await servedCards()).find((card) => card.retrievalItemId === teach.itemId);
+  if (!teachCard) throw new Error("Missing teaching retry fixture");
+  const wrong = await post({ ...teachCard, response: "not sure" });
+  const taught: { retryAttemptId?: string } = await wrong.json();
+  const correct = taught.retryAttemptId && await post({ ...teachCard, attemptId: taught.retryAttemptId, response: "by the way" });
+  check("R11: a deliberate retry after production feedback gets its own single-use attempt",
+    wrong.status === 200 && !!correct && correct.status === 200 &&
+    (await itemState(teach.itemId)).failCount === 1 && (await itemState(teach.itemId)).successCount === 1);
 
   /* history integrity: every recorded row's mode matches what was graded */
   const hist = await db.select().from(reviewHistory).where(eq(reviewHistory.userId, uid));

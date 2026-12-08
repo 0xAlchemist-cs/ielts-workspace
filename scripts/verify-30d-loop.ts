@@ -12,7 +12,6 @@ import {
   errors as errorsT, learningProfiles, reviewHistory, retrievalItems, users,
 } from "../src/db/schema";
 import { addError } from "../src/server/services/bank";
-import { submitReview } from "../src/server/services/retrieval";
 import { submitRetentionReview } from "../src/server/services/retention";
 import { generateReviewQueue } from "../src/server/services/retention";
 import { generateTodayMission } from "../src/server/services/mission";
@@ -63,7 +62,7 @@ async function main() {
     await ensureRetrievalItem(uid, "chunk", c2.id);
     const [i1] = await db.select().from(retrievalItems).where(and(eq(retrievalItems.userId, uid), eq(retrievalItems.itemId, c1.id))).limit(1);
     const [i2] = await db.select().from(retrievalItems).where(and(eq(retrievalItems.userId, uid), eq(retrievalItems.itemId, c2.id))).limit(1);
-    const r1 = await submitReview(uid, i1.id, "production", "As a result, the plan worked.");
+    const r1 = await submitRetentionReview(uid, i1.id, "production", "As a result, the plan worked.");
     log("1", `learn: chunk retrieved q=${r1?.quality}`);
     check("D1 evidence created (review_history row)", (await db.select().from(reviewHistory).where(eq(reviewHistory.userId, uid))).length >= 1);
 

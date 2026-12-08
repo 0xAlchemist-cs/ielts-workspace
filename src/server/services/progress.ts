@@ -52,11 +52,11 @@ const record = sqlite.transaction((userId: number, date: string, path: string, n
   bumpMission.run(path, path, n, userId, date);
 });
 
-export async function recordEvent(
+export function recordEvent(
   userId: number,
   event: FunnelEvent,
   n = 1,
-): Promise<void> {
+): void {
   record(userId, todayKey(), `$.${event}`, n);
 }
 

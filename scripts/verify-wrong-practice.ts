@@ -6,7 +6,7 @@ import { and, eq } from "drizzle-orm";
 import { db, sqlite } from "../src/db";
 import {
   errors as errorsT, learningProfiles, retrievalItems, reviewHistory,
-  users, wrongPracticeLog, wrongPracticeSessions,
+  userProgress, users, wrongPracticeLog, wrongPracticeSessions,
 } from "../src/db/schema";
 import { addError } from "../src/server/services/bank";
 import { startWrongPractice, submitWrongPractice } from "../src/server/services/wrong-practice";
@@ -166,11 +166,9 @@ async function main() {
       check("⑩c unique index backstops duplicate stage rows", false, "start failed");
     }
 
-    /* ── 10d · round-3: a THROWN grading failure releases the placeholder ── */
-    // submitRetentionReview writes several rows before its final insert; a
-    // crash mid-grading must still free the claimed stage, or the learner is
-    // locked out with a permanent DUPLICATE_STAGE. Injected via a trigger
-    // that aborts the review_history insert for a marked response.
+    const gradingState = () => db.select().from(retrievalItems)
+      .where(and(eq(retrievalItems.userId, u.id), eq(retrievalItems.itemType, "error"), eq(retrievalItems.itemId, err2.id))).get();
+    const historyCount = () => db.select().from(reviewHistory).where(eq(reviewHistory.userId, u.id)).all().length;
     sqlite.exec("DROP TRIGGER IF EXISTS fail_wp_grading");
     sqlite.exec(
       `CREATE TRIGGER fail_wp_grading BEFORE INSERT ON review_history
@@ -179,24 +177,51 @@ async function main() {
     try {
       const sCrash = await startWrongPractice(uid, err2.id);
       if (!sCrash.ok) {
-        check("⑩d grading crash -> placeholder released + retry works", false, "start failed");
+        check("⑩d interrupted grading is atomic and retryable", false, "start failed");
       } else {
-        const crashed = await submitWrongPractice(uid, sCrash.sessionId, err2.id, "retrieval", "discuss injfailmark")
-          .then((r) => r)
-          .catch((e: Error) => ({ ok: false as const, code: "THROWN" as string, message: e.message }));
+        const before = gradingState();
+        if (!before) throw new Error("Missing retrieval item for failure fixture");
+        const historyBefore = historyCount();
+        const crashed = await submitWrongPractice(uid, sCrash.sessionId, err2.id, "retrieval", "discuss injfailmark");
         check("⑩d grading crash surfaces as GRADING_FAILED (not a throw)",
           !crashed.ok && crashed.code === "GRADING_FAILED", JSON.stringify(crashed).slice(0, 90));
         const leftover = await db
           .select({ id: wrongPracticeLog.id })
           .from(wrongPracticeLog)
           .where(and(eq(wrongPracticeLog.sessionId, sCrash.sessionId), eq(wrongPracticeLog.practiceType, "retrieval")));
-        check("⑩d placeholder released after the crash", leftover.length === 0, JSON.stringify(leftover));
+        check("⑩d failure leaves no stage, rating or history",
+          leftover.length === 0 && JSON.stringify(gradingState()) === JSON.stringify(before) && historyCount() === historyBefore,
+          `success count: ${before.successCount} → ${gradingState()?.successCount}, history: ${historyBefore} → ${historyCount()}`);
         const retryCrash = await submitWrongPractice(uid, sCrash.sessionId, err2.id, "retrieval", "we discuss this often");
-        check("⑩d same session retries the stage successfully", retryCrash.ok, JSON.stringify(retryCrash).slice(0, 90));
+        check("⑩d same stage retries and records one success",
+          retryCrash.ok && gradingState()?.successCount === before.successCount + 1 && historyCount() === historyBefore + 1,
+          `success count: ${before.successCount} → ${gradingState()?.successCount}`);
       }
     } finally {
       sqlite.exec("DROP TRIGGER IF EXISTS fail_wp_grading");
     }
+    const late = await startWrongPractice(uid, err2.id);
+    if (!late.ok) throw new Error("Missing late failure session fixture");
+    const lateFact = () => ({
+      item: gradingState(),
+      history: historyCount(),
+      progress: db.select().from(userProgress).where(eq(userProgress.userId, u.id)).all(),
+      stages: db.select().from(wrongPracticeLog).where(eq(wrongPracticeLog.sessionId, late.sessionId)).all(),
+    });
+    const beforeStage = lateFact();
+    sqlite.exec("CREATE TEMP TRIGGER fail_stage BEFORE INSERT ON wrong_practice_log BEGIN SELECT RAISE(ABORT, 'simulated stage write failure'); END");
+    try {
+      const failed = await submitWrongPractice(uid, late.sessionId, err2.id, "retrieval", "we discuss this often");
+      check("⑩e failing the final stage insert rolls back the rating, history and progress",
+        !failed.ok && failed.code === "GRADING_FAILED" && JSON.stringify(lateFact()) === JSON.stringify(beforeStage));
+    } finally {
+      sqlite.exec("DROP TRIGGER fail_stage");
+    }
+    const finishedStage = await submitWrongPractice(uid, late.sessionId, err2.id, "retrieval", "we discuss this often");
+    const afterStage = lateFact();
+    check("⑩e retry records one rating, one history row and one final stage",
+      finishedStage.ok && beforeStage.item != null && afterStage.item?.successCount === beforeStage.item.successCount + 1 &&
+      afterStage.history === beforeStage.history + 1 && afterStage.stages.length === 1);
 
     /* ── 11 · AI fallback: generation works with no provider at all ───── */
     const fb = mockDrills({ wrongForm: "discuss about", correctForm: "discuss", category: "grammar" });

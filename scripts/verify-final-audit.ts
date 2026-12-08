@@ -1,3 +1,4 @@
+import { submitRetentionReview } from "../src/server/services/retention";
 /** FINAL V11→V12.2 independent acceptance driver (audit phases 3/4/8/10/19).
  *  Real services, isolated temp users, self-cleaning, exit 1 on any failure.
  *  The REAL user's settings are only re-set to current values (never changed). */
@@ -19,7 +20,6 @@ import { buildLearningMemory } from "../src/server/services/learning-memory";
 import { buildReadiness, setTargetBand } from "../src/server/services/readiness";
 import { buildDailyPlan } from "../src/server/services/planner";
 import { generateTodayMission } from "../src/server/services/mission";
-import { submitReview } from "../src/server/services/retrieval";
 import { loadCetTasks, gradeObjective, submitCetAttempt } from "../src/server/services/cet-engine";
 
 const DAY = 86_400_000;
@@ -76,7 +76,7 @@ async function main() {
 
   console.log("── P3.2 single event ≠ insight");
   const it0 = await mkItem(m0, 0);
-  await submitReview(m0, it0.itemId, "production", it0.text);
+  await submitRetentionReview(m0, it0.itemId, "production", it0.text);
   const mem1 = await buildLearningMemory(m0);
   check("one success: no strong improvement claim", mem1.improvements.every((i) => i.devExplanation.confidence !== undefined ? i.devExplanation.confidence < 0.5 : true) && !mem1.patterns.some((p) => p.key.includes("writing") || p.key.includes("fade")),
     `improvements=${mem1.improvements.length} patterns=${mem1.patterns.length}`);
@@ -84,8 +84,8 @@ async function main() {
   console.log("── P3.3 repeated evidence → insight appears");
   for (let i = 1; i < 4; i++) {
     const it = await mkItem(m0, i);
-    await submitReview(m0, it.itemId, "production", "wrong on purpose");
-    await submitReview(m0, it.itemId, "production", "wrong again");
+    await submitRetentionReview(m0, it.itemId, "production", "wrong on purpose");
+    await submitRetentionReview(m0, it.itemId, "production", "wrong again");
   }
   await db.insert(errorsT).values([
     { userId: m0, category: "preposition", wrongForm: "interested on", correctForm: "interested in", occurrenceCount: 3 },
@@ -99,7 +99,7 @@ async function main() {
   console.log("── P3.4 misleading state honesty");
   const clean = await mkUser("__audit_clean__");
   const cit = await mkItem(clean, 100);
-  for (let k = 0; k < 4; k++) await submitReview(clean, cit.itemId, "production", cit.text);
+  for (let k = 0; k < 4; k++) await submitRetentionReview(clean, cit.itemId, "production", cit.text);
   const memClean = await buildLearningMemory(clean);
   const allText = JSON.stringify(memClean).toLowerCase();
   check("never-failed learner: no struggle claims", !/struggl|you fail|often forget|weak at/.test(allText), allText.slice(0, 120));
@@ -114,7 +114,7 @@ async function main() {
   const m0items = await db.select().from(retrievalItems).where(eq(retrievalItems.userId, m0));
   for (const it of m0items) {
     await db.update(retrievalItems).set({ dueAt: Date.now() - 1000 }).where(eq(retrievalItems.id, it.id));
-    await submitReview(m0, it.id, "production", "audit " + (it.itemId % 100) + " end up doing").catch(() => null);
+    await submitRetentionReview(m0, it.id, "production", "audit " + (it.itemId % 100) + " end up doing");
   }
   const mem3 = await buildLearningMemory(m0);
   const stillPrep = mem3.challenges.some((c) => /preposition/i.test(c.title.en));
@@ -144,7 +144,7 @@ async function main() {
     const it = await mkItem(uid, 1);
     for (let k = 0; k < 6; k++) {
       await db.update(retrievalItems).set({ dueAt: Date.now() - 1000 }).where(eq(retrievalItems.id, it.itemId));
-      await submitReview(uid, it.itemId, "production", k < 2 ? "wrong on purpose" : it.text);
+      await submitRetentionReview(uid, it.itemId, "production", k < 2 ? "wrong on purpose" : it.text);
     }
     await db.insert(errorsT).values({ userId: uid, category: "grammar", wrongForm: `shared wrong form ${uid}`, correctForm: "right", occurrenceCount: 3 });
   }
@@ -162,7 +162,7 @@ async function main() {
   const able = await mkUser("__audit_able__");
   for (let i = 0; i < 8; i++) {
     const it = await mkItem(able, i);
-    await submitReview(able, it.itemId, "production", it.text);
+    await submitRetentionReview(able, it.itemId, "production", it.text);
   }
   const rAble = await buildReadiness(able, "ielts");
   check("8 retrieval successes → NO strong exam readiness",
