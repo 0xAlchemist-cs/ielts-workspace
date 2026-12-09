@@ -44,9 +44,6 @@ export default async function ProfilePage() {
         cefr: cu.profile.cefr,
         immersionLevel: cu.profile.immersionLevel,
         dailyMinutes: cu.profile.dailyMinutes,
-        grammarWeaknesses: cu.profile.grammarWeaknesses,
-        speakingWeaknesses: cu.profile.speakingWeaknesses,
-        listeningWeaknesses: cu.profile.listeningWeaknesses,
       }}
       fullProfile={fullProfile}
       trajectory={{

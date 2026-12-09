@@ -1,6 +1,5 @@
 import {
   paraphraseSchema,
-  retrievalSchema,
   sentenceSchema,
   speakingSchema,
   tutorSchema,
@@ -11,7 +10,7 @@ import {
   cetWritingFeedbackSchema,
 } from "@/lib/ai/tasks";
 import type { AIProvider, ContentLevelInput, ContentLevelResult } from "@/lib/ai/provider";
-import type { DrillSet, ParaphraseFeedback, RetrievalGrade, SentenceAnalysis, SpeakingFeedback, TutorReply, WordAnalysis, WritingFeedback } from "@/lib/types";
+import type { DrillSet, ParaphraseFeedback, SentenceAnalysis, SpeakingFeedback, TutorReply, WordAnalysis, WritingFeedback } from "@/lib/types";
 import { getActiveExam } from "@/server/current-user";
 import { resolvePrompt } from "@/lib/ai/registry";
 import { db } from "@/db";
@@ -20,20 +19,13 @@ import { eq } from "drizzle-orm";
 
 type TaskName = Parameters<typeof resolvePrompt>[0]["task"];
 
-/* V13: The old PROMPTS map + EXAM_AWARE injection are replaced by the Prompt
- * Registry + Resolver (src/lib/ai/registry.ts). chatJSON calls resolvePrompt
- * which composes Module + Exam + CEFR + Base (with injection guard). */
 
-/** Long-JSON tasks (sentence 8-dim, full essay marking) regularly exceed the
- * default on flash-tier models — give them room instead of degrading to
- * template output after a minute. */
 const TASK_TIMEOUT_MS: Partial<Record<TaskName, number>> = {
   sentence: 150_000,
   writing: 180_000,
   speaking: 90_000,
 };
 
-/** Any OpenAI-compatible chat endpoint (GLM, OpenAI, DeepSeek, Ollama, ...). */
 export class OpenAICompatProvider implements AIProvider {
   readonly name = "openai-compat";
   readonly isMock = false;
@@ -45,7 +37,6 @@ export class OpenAICompatProvider implements AIProvider {
   ) {}
 
   private async chatJSON(task: TaskName, payload: unknown): Promise<unknown> {
-    // V13: Prompt Resolver composes Module + Exam + CEFR + Base (with injection guard)
     const exam = await getActiveExam();
     let cefr: string | null = null;
     try {
@@ -61,7 +52,7 @@ export class OpenAICompatProvider implements AIProvider {
     const system = resolved.systemPrompt;
 
     const url = `${this.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-    const maxAttempts = 2; // one retry for transient failures (timeout / 429 / 5xx)
+    const maxAttempts = 2;
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -81,13 +72,12 @@ export class OpenAICompatProvider implements AIProvider {
               { role: "user", content: JSON.stringify(payload) },
             ],
           }),
-          redirect: "manual", // never follow redirects — the URL was guard-checked, a hop is not
+          redirect: "manual",
           signal: AbortSignal.timeout(TASK_TIMEOUT_MS[task] ?? 60_000),
         });
         if (!res.ok) {
           const body = await res.text().catch(() => "");
           const err = new Error(`AI provider ${res.status}: ${body.slice(0, 300)}`);
-          // retry only transient failures; auth/validation errors fail immediately
           (err as Error & { retryable?: boolean }).retryable =
             res.status === 429 || res.status >= 500;
           throw err;
@@ -97,7 +87,6 @@ export class OpenAICompatProvider implements AIProvider {
         };
         const content = data.choices?.[0]?.message?.content;
         if (!content) throw new Error("AI provider returned an empty message");
-        // Some models wrap JSON in ```json fences — strip before parsing.
         const cleaned = content.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
         return JSON.parse(cleaned);
       } catch (e) {
@@ -107,7 +96,6 @@ export class OpenAICompatProvider implements AIProvider {
           (e as Error).name === "TimeoutError" ||
           (e as Error).name === "AbortError";
         if (!retryable || attempt === maxAttempts) throw e;
-        // brief backoff before retry
         await new Promise((r) => setTimeout(r, 1000 * attempt));
       }
     }
@@ -124,18 +112,6 @@ export class OpenAICompatProvider implements AIProvider {
     return { ...raw, isMock: false };
   }
 
-  async retrieval(input: Parameters<AIProvider["retrieval"]>[0]): Promise<RetrievalGrade> {
-    const raw = retrievalSchema.parse(
-      await this.chatJSON("retrieval", {
-        mode: input.mode,
-        prompt: input.prompt,
-        expected: input.expected,
-        userResponse: input.userResponse,
-      }),
-    );
-    return { ...raw, isMock: false };
-  }
-
   async speaking(input: Parameters<AIProvider["speaking"]>[0]): Promise<SpeakingFeedback> {
     const raw = speakingSchema.parse(await this.chatJSON("speaking", input));
     return { ...raw, isMock: false };
@@ -146,8 +122,6 @@ export class OpenAICompatProvider implements AIProvider {
     return {
       ...raw,
       isMock: false,
-      // Live models now return these (schema + prompt); never hardcode empty —
-      // the Error Bank integration depends on them.
       rewriteTasks: raw.rewriteTasks ?? [],
       acquisition: {
         activeItemsUsed: [],
@@ -176,7 +150,7 @@ export class OpenAICompatProvider implements AIProvider {
     return { ...raw, isMock: false };
   }
 
-  async drills(input: Parameters<NonNullable<AIProvider["drills"]>>[0]): Promise<DrillSet> {
+  async drills(input: Parameters<AIProvider["drills"]>[0]): Promise<DrillSet> {
     const raw = drillSchema.parse(await this.chatJSON("drills", input));
     return { items: raw.items, isMock: false };
   }
@@ -200,8 +174,6 @@ export class OpenAICompatProvider implements AIProvider {
       isMock: false,
     };
   }
-  /** V12.2.1: CET writing/translation practice feedback — exam context in the
-   * prompt, never IELTS; output is guidance, never an official score. */
   async cetWritingFeedback(input: { exam: "cet4" | "cet6"; section: string; prompt: string; answer: string }) {
     const raw = cetWritingFeedbackSchema.parse(
       await this.chatJSON("cetWritingFeedback", {

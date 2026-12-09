@@ -35,7 +35,7 @@ Learn  →  Retrieve  →  Use      →  Retain
 - You made the *"discuss about"* mistake 7 times → it keeps returning in new contexts until it's dead.
 - You retrieved *"play a crucial role"* successfully → it's scheduled differently from the ones you fumbled.
 - You understood something in reading but never produced it → classified as **passive knowledge**, pushed toward production.
-- You haven't used an expression for 30 days → a **retention check** appears.
+- An expression you've previously retained can return for a **retention check** after a scheduled interval.
 - Every recommendation shows its reason: *"Seen 5 times. Retrieved once. Last failed 6 days ago."* — never a vague "recommended for you".
 
 ### Evidence, not scores
@@ -44,7 +44,7 @@ Progress is the honest funnel, and a number only moves down when you produce Eng
 
 **Exposed → Understood → Retrieved → Used → Retained**
 
-见过 ≠ 会检索 ≠ 会用 ≠ 已保留 — this distinction is the product's core idea. The homepage shows today's funnel every day.
+见过 ≠ 会检索 ≠ 会用 ≠ 已保留 — this distinction is the product's core idea. Today's evidence funnel is under **Profile → Show the numbers**.
 
 Every score also carries a source and a trust level (see `src/lib/evidence.ts`):
 
@@ -176,7 +176,7 @@ Single-user, loopback-only (`127.0.0.1`) · SSRF-guarded AI calls · input gates
 - *"discuss about"* 这个错误你犯了 7 次 → 它会不断以新语境回来，直到彻底消灭。
 - *"play a crucial role"* 你成功提取过 → 它的复习排期与那些你磕绊过的表达完全不同。
 - 阅读里读懂但从未产出过的表达 → 归类为**被动知识**，持续推向产出。
-- 30 天没用过的表达 → 出现一次**留存检查**。
+- 已经留存的表达会按排期回来做**延迟留存检查**。
 - 每条推荐都给出理由：*"见过 5 次，成功提取 1 次，上次失败在 6 天前"*——绝不含糊地说"为你推荐"。
 
 ### 证据，而非分数
@@ -185,7 +185,7 @@ Single-user, loopback-only (`127.0.0.1`) · SSRF-guarded AI calls · input gates
 
 **接触 → 理解 → 提取 → 使用 → 留存**
 
-这一区分是本产品的核心思想——首页每天展示当天的证据漏斗。每个分数也都带来源与信任级别（见 `src/lib/evidence.ts`）：
+这一区分是本产品的核心思想——可在 **学习画像 → 显示数字** 查看当天的证据漏斗。每个分数也都带来源与信任级别（见 `src/lib/evidence.ts`）：
 
 | 证据 | 能证明 | 不能证明 |
 |---|---|---|

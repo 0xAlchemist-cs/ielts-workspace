@@ -22,7 +22,6 @@ async function main() {
     return;
   }
 
-  // 1. Contents + sentences + clips ──────────────────────────────────────────
   const contentIdBySlug = new Map<string, number>();
   for (const c of seedContents) {
     const body = c.type === "reading" ? c.body : clipsBody(c);
@@ -65,7 +64,6 @@ async function main() {
     console.log(`  [content] ${c.type} "${c.title}" → id=${row.id}, ${sents.length} sentences`);
   }
 
-  // 2. Corpus chunks ─────────────────────────────────────────────────────────
   const chunkIdByText = new Map<string, number>();
   for (const ck of seedChunks) {
     const sourceContentId = contentIdBySlug.get(ck.sourceSlug) ?? null;
@@ -86,7 +84,6 @@ async function main() {
   }
   console.log(`  [chunks] ${seedChunks.length} corpus chunks`);
 
-  // 3. Corpus vocabulary + lexical relations ────────────────────────────────
   const vocabIdByWord = new Map<string, number>();
   for (const w of corpusWords) {
     const [row] = await db
@@ -139,9 +136,6 @@ async function main() {
   }
   console.log(`  [network] ${corpusWords.length} corpus words, ${relCount} relations`);
 
-  // 3. Exam-profile users — what the app's /welcome first-run creates for the
-  // ACTIVE exam; suites and CI switch exams, so all three profiles must
-  // resolve a learning memory. Idempotent per profile. ─────────────────────
   for (const exam of ["ielts", "cet4", "cet6"] as const) {
     const existing = await db.select({ id: users.id }).from(users).where(eq(users.examProfile, exam)).limit(1);
     if (existing.length) continue;

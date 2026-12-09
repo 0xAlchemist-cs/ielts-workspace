@@ -26,9 +26,6 @@ import { MISS_LABELS } from "@/lib/listening-labels";
 import { AudioPlayerBar } from "./player";
 import type { SpeechPhenomenon, SpeakingFeedback } from "@/lib/types";
 
-/* ── LISTENING LAB — active listening, not a listening test ────────────────
- * Listen → Recall → Detect → Transcript → Analyze → Shadow → Retrieve → Reuse.
- * The goal: answer "why didn't I catch that?" — never just "wrong answer". */
 
 export interface ListenClip {
   id: number;
@@ -90,15 +87,12 @@ export function ListeningLab({
   const { speak, stop } = useSpeech();
 
   useEffect(() => {
-    // Rotation engine: entering the listening lab counts as a content use.
     recordExposureAction(contentId);
   }, [contentId]);
 
   const fullTranscript = useMemo(() => clips.map((c) => c.text).join(" "), [clips]);
   const weakestLevel = Object.values(listeningProfile).sort()[0];
 
-  /* The single source of audio truth — play/pause/seek/segment all flow
-   * through it, and the player bar stays mounted across every phase. */
   const audio = useAudioController({
     src: audioUrl,
     onPlayTTS: () => speak(fullTranscript.slice(0, 3000), 0.95),
@@ -107,7 +101,6 @@ export function ListeningLab({
 
   return (
     <div className="shell-wide">
-      {/* passing the ref object itself (not .current) is the standard React pattern */}
       {/* eslint-disable-next-line react-hooks/refs */}
       <audio ref={audio.audioRef} src={audioUrl ?? undefined} preload="auto" />
 
@@ -126,11 +119,9 @@ export function ListeningLab({
         </p>
       </header>
 
-      {/* the player travels with you through every step */}
       {/* eslint-disable-next-line react-hooks/refs -- controller object carries the ref; only event handlers read .current */}
       <AudioPlayerBar c={audio} />
 
-      {/* phase stepper */}
       <div className="mb-8 mt-8 flex flex-wrap items-center gap-1.5">
         {PHASES.map((p) => (
           <button
@@ -158,7 +149,6 @@ export function ListeningLab({
           contentId={contentId}
           // eslint-disable-next-line react-hooks/refs -- controller passed for event handlers only
           audio={audio}
-          clips={clips}
           savedVocab={savedVocab}
           onNext={() => setPhase(transcriptNeeded && clips.length === 0 ? "reveal" : "recall")}
         />
@@ -170,9 +160,7 @@ export function ListeningLab({
         <RevealAnalyze
           contentId={contentId}
           clips={clips}
-          targets={targets}
           savedVocab={savedVocab}
-          transcriptNeeded={transcriptNeeded}
           onAttached={() => router.refresh()}
           onNext={() => setPhase("shadow")}
         />
@@ -188,7 +176,6 @@ export function ListeningLab({
       )}
       {phase === "done" && (
         <SessionDone
-          targets={targets}
           onHome={() => {
             markStepAction("listening");
             router.push("/");
@@ -199,10 +186,7 @@ export function ListeningLab({
   );
 }
 
-/* ── STEP 1 — global comprehension, no transcript, no Chinese ────────────── */
 
-/** Honest mic feedback — a recognition session that dies instantly almost
- *  always means permissions/device/network; never fail silently. */
 function VoiceError({ error }: { error: string | null | undefined }) {
   if (!error || error === "aborted") return null;
   const map: Record<string, { en: string; zh: string }> = {
@@ -305,20 +289,17 @@ function FirstListen({ onNext }: { onNext: () => void }) {
   );
 }
 
-/* ── STEP 2 — detect the misses + error taxonomy ─────────────────────────── */
 
 const CATEGORIES = Object.entries(MISS_LABELS) as [keyof typeof MISS_LABELS, { en: string; zh: string }][];
 
 function DetectMisses({
   contentId,
   audio,
-  clips,
   savedVocab,
   onNext,
 }: {
   contentId: number;
   audio: AudioController;
-  clips: ListenClip[];
   savedVocab: string[];
   onNext: () => void;
 }) {
@@ -464,7 +445,6 @@ function DetectMisses({
   );
 }
 
-/* ── STEP 3 — listening recall (cloze from memory) ────────────────────────── */
 
 function ListenRecall({
   targets,
@@ -559,22 +539,17 @@ function ListenRecall({
   );
 }
 
-/* ── STEP 4+5 — transcript reveal + spoken-English analysis ──────────────── */
 
 function RevealAnalyze({
   contentId,
   clips,
-  targets,
   savedVocab,
-  transcriptNeeded,
   onAttached,
   onNext,
 }: {
   contentId: number;
   clips: ListenClip[];
-  targets: ListenTarget[];
   savedVocab: string[];
-  transcriptNeeded: boolean;
   onAttached: () => void;
   onNext: () => void;
 }) {
@@ -721,7 +696,6 @@ function SpeakBtn({ text }: { text: string }) {
   );
 }
 
-/* ── STEP 6 — shadowing with honest, phenomenon-driven coaching ──────────── */
 
 function ShadowPhase({ contentId, clips, onNext }: { contentId: number; clips: ListenClip[]; onNext: () => void }) {
   const pickable = clips.filter((c) => c.text.split(/\s+/).length >= 5 && c.text.split(/\s+/).length <= 30).slice(0, 6);
@@ -851,7 +825,6 @@ function ShadowPhase({ contentId, clips, onNext }: { contentId: number; clips: L
   );
 }
 
-/* ── STEP 7 — listening retrieval into the SM-2 queue ─────────────────────── */
 
 function ListenRetrieval({ targets, onNext }: { targets: ListenTarget[]; onNext: () => void }) {
   const usable = targets.filter((t) => t.retrievalItemId > 0).slice(0, 4);
@@ -963,7 +936,6 @@ function ListenRetrieval({ targets, onNext }: { targets: ListenTarget[]; onNext:
   );
 }
 
-/* ── STEP 8 — speaking transfer ───────────────────────────────────────────── */
 
 function SpeakingTransfer({ targets, onNext }: { targets: ListenTarget[]; onNext: () => void }) {
   const first = targets[0];
@@ -1083,9 +1055,8 @@ function SpeakingTransfer({ targets, onNext }: { targets: ListenTarget[]; onNext
   );
 }
 
-/* ── done — the honest state ladder ──────────────────────────────────────── */
 
-function SessionDone({ targets, onHome }: { targets: ListenTarget[]; onHome: () => void }) {
+function SessionDone({ onHome }: { onHome: () => void }) {
   return (
     <div className="enter mx-auto max-w-2xl">
       <div className="card-specular rounded-2xl bg-white p-8 text-center">

@@ -1,27 +1,3 @@
-/* ── Step-08 regression: daily progress counts are atomic and consistent ────
- *
- * recordEvent kept TWO copies of the daily counters (userProgress.metrics
- * and dailyMissions.counters) and updated each with a read-modify-write.
- * The in-code assumption "single user, no concurrency" breaks on rapid
- * taps, retries and two open tabs: concurrent events read the same
- * baseline and one increment is silently lost, and a mid-flight failure
- * leaves the two copies divergent with no way to reconcile.
- *
- * Contract after the fix:
- *  - userProgress.metrics is the CANONICAL daily count; increments are
- *    single-statement atomic JSON updates (SQLite json_set/json_extract),
- *    so concurrent events never lose increments;
- *  - dailyMissions.counters is a rebuildable display cache of the same
- *    counts, updated atomically in the same call;
- *  - syncMissionCounters(userId) rebuilds the cache from the canonical
- *    row (recovery/verification path);
- *  - retry semantics: recordEvent counts each CALL once (documented
- *    boundary — de-duplication belongs to the business action that calls
- *    it, e.g. one call per graded submission).
- *
- * Runs on an ISOLATED database; production app.db only opened READ-ONLY.
- *
- * Run: npx tsx scripts/verify-counter-integrity.ts   */
 
 import fs from "node:fs";
 import path from "node:path";
@@ -93,7 +69,6 @@ async function main() {
     } as never,
   });
 
-  /* ── C1 · concurrent different events: nothing lost ── */
   await Promise.all([
     ...Array.from({ length: 5 }, () => recordEvent(uid, "exposure")),
     ...Array.from({ length: 5 }, () => recordEvent(uid, "retrieved")),
@@ -111,7 +86,6 @@ async function main() {
   check("C2: 10 concurrent same-type events — exactly +10 (was 5, now 15)",
     funnel2.retrieved === 15, `retrieved=${funnel2.retrieved}`);
 
-  /* ── C3 · the mission cache copy agrees with the canonical row ── */
   const [mission] = await db.select().from(dailyMissions)
     .where(and(eq(dailyMissions.userId, uid), eq(dailyMissions.date, todayKey()))).limit(1);
   const [progressRow] = await db.select().from(userProgress)
@@ -121,13 +95,11 @@ async function main() {
       JSON.stringify({ ...mission.counters }) === JSON.stringify({ ...progressRow.metrics }),
     `mission=${JSON.stringify(mission?.counters)} progress=${JSON.stringify(progressRow?.metrics)}`);
 
-  /* ── C4 · retry semantics documented: each call counts once ── */
   await recordEvent(uid, "used");
   await recordEvent(uid, "used");
   const funnel4 = await getTodayFunnel(uid);
   check("C4: two sequential calls count twice (boundary documented)", funnel4.used === 7, `used=${funnel4.used}`);
 
-  /* ── C5 · cross-day isolation: yesterday's row never touched ── */
   const yesterday = todayKey(new Date(Date.now() - 86_400_000));
   await db.insert(userProgress).values({
     userId: uid, date: yesterday, metrics: { exposure: 99, understood: 0, retrieved: 0, used: 0, retained: 0 },
@@ -143,7 +115,6 @@ async function main() {
     ((tRow?.metrics as Record<string, number>).exposure) === 6,
     `exposure=${(tRow?.metrics as Record<string, number>).exposure}`);
 
-  /* ── C6 · recovery: syncMissionCounters rebuilds a corrupted cache ── */
   const { syncMissionCounters } = await import("../src/server/services/progress");
   await db.update(dailyMissions)
     .set({ counters: { exposure: 0, understood: 0, retrieved: 0, used: 0, retained: 0 } })

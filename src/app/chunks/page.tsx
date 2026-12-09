@@ -18,8 +18,6 @@ export default async function ChunksPage({
 }) {
   const cu = await requireUser();
   const userId = cu.user.id;
-  // V16 hardening: cold-start sessions deep-link here (?tab=discover) so an
-  // empty-bank learner lands straight on the expressions they can save.
   const { tab } = await searchParams;
   const initialTab: "bank" | "discover" | "network" =
     tab === "discover" || tab === "network" ? tab : "bank";
@@ -32,9 +30,6 @@ export default async function ChunksPage({
   ]);
 
   const titleById = new Map(allContents.map((c) => [c.id, c.title]));
-  // Vocabulary corpus grew to thousands of lookup-pool words; the Lexical
-  // Network tab shows only words that participate in relations (seed network
-  // + synonym graph endpoints), not the whole pool.
   const wordById = new Map(corpusWords.map((w) => [w.id, w]));
   const connectedIds = new Set<number>();
   for (const r of vocabRels) {
@@ -43,7 +38,6 @@ export default async function ChunksPage({
   }
   const networkWords = corpusWords.filter((w) => connectedIds.has(w.id));
 
-  // corpus chunks (all contents) with saved flags
   const corpusByContent = new Map<number, Awaited<ReturnType<typeof getCorpusChunksForContent>>>();
   for (const c of allContents) {
     const rows = await getCorpusChunksForContent(c.id);
@@ -55,7 +49,6 @@ export default async function ChunksPage({
   const chunkRels = await getChunkRelations(userChunks.map((c) => c.id));
   const idToText = new Map<number, string>();
   for (const c of [...userChunks]) idToText.set(c.id, c.text);
-  // also map corpus ids for relation display
   for (const rows of corpusByContent.values()) for (const r of rows) idToText.set(r.id, r.text);
 
   const sentencesByChunk: Record<number, string[]> = {};

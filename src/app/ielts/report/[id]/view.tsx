@@ -1,13 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { Check, ChevronDown, ExternalLink, Locate, RotateCcw, TrendingUp, Trophy, X } from "lucide-react";
 import { T } from "@/components/i18n";
 import { deriveErrorType } from "@/lib/ieltscb/adapter";
 
-/* ── External reading report view — evidence first: every miss shows WHERE
- *    the answer lives in the passage before any explanation. Attempts on the
- *    same passage stack (never overwritten) so growth is visible. */
 
 interface QExplanation {
   questionNumber: number;
@@ -47,9 +45,7 @@ export function IeltsReportView({
   title,
   sourceUrl,
   createdAt,
-  score,
   band,
-  bandBasis,
   durationSeconds,
   rightNumText,
   totalQuestions,
@@ -68,9 +64,7 @@ export function IeltsReportView({
   title: string;
   sourceUrl: string | null;
   createdAt: number;
-  score: number | null;
   band: number | null;
-  bandBasis: string | null;
   durationSeconds: number | null;
   rightNumText: string | null;
   totalQuestions: number;
@@ -80,14 +74,12 @@ export function IeltsReportView({
   persistentWrong: number[];
   mastered: number[];
   bankedWrongForms: Set<string>;
-  /** V15.1: wrongForm → errors.id, deep-links a wrong question into practice */
   practiceByWrongForm?: Record<string, number>;
   questions: ReportQuestion[];
   synonyms: { questionNumber: number | null; questionWord: string; passageWords: string }[];
   coreWords: { text: string; note: string | null }[];
 }) {
   const wrong = questions.filter((q) => q.isCorrect === false);
-  // wrong questions open, right ones collapsed — misses are the point
   const [open, setOpen] = useState<Set<number>>(new Set(wrong.map((q) => q.number)));
   const [showPassage, setShowPassage] = useState(false);
   const [focusQuestion, setFocusQuestion] = useState<number | null>(null);
@@ -101,8 +93,6 @@ export function IeltsReportView({
     });
   };
 
-  /** 查看原文：open the passage, scroll to the paragraph carrying this
-   *  question's evidence, flash its tagged sentences. */
   const locateEvidence = (n: number) => {
     setShowPassage(true);
     setFocusQuestion(n);
@@ -120,12 +110,10 @@ export function IeltsReportView({
 
   return (
     <div className="mx-auto w-full max-w-3xl">
-      {/* back to the reports entry — never a dead end */}
       <a href="/ielts" className="press mb-3 inline-flex items-center gap-1 text-[12.5px] font-medium text-ink-3 hover:text-ink">
         <ChevronDown size={13} className="-rotate-90" />
         <T en="IELTS practice" zh="雅思练习" />
       </a>
-      {/* header */}
       <p className="text-[12px] font-medium uppercase tracking-[0.07em] text-ink-3">
         <T en="External reading report" zh="外部阅读报告" />
       </p>
@@ -159,16 +147,12 @@ export function IeltsReportView({
           </a>
         )}
       </div>
-      {/* scoring caption derived from CURRENT semantics so attempts imported
-   *  before a copy change also read correctly (stored bandBasis kept only
-   *  as provenance) */}
       <p className="mt-1 text-[11.5px] text-ink-3">
         {isFullTest
           ? "Practice Reading Estimate — full 40-question test, unofficial range"
           : "Passage practice reference — scaled to the 40-question Cambridge AC table; not an official IELTS band"}
       </p>
 
-      {/* attempt history — same passage, every imported session */}
       {attemptHistory.length > 1 && (
         <div className="card-specular mt-5 rounded-2xl bg-surface p-5">
           <h3 className="text-[14px] font-semibold text-ink">
@@ -176,12 +160,10 @@ export function IeltsReportView({
           </h3>
           <div className="mt-3 space-y-1.5">
             {attemptHistory.map((a, i) => (
-              <button
+              <Link
                 key={a.attemptId}
-                type="button"
-                onClick={() => {
-                  if (a.attemptId !== currentAttemptId) window.location.href = `/ielts/report/${a.attemptId}`;
-                }}
+                href={`/ielts/report/${a.attemptId}`}
+                aria-current={a.attemptId === currentAttemptId ? "page" : undefined}
                 className={`press flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] ${
                   a.attemptId === currentAttemptId ? "bg-accent/[0.07]" : "nav-hover"
                 }`}
@@ -199,7 +181,7 @@ export function IeltsReportView({
                     <T en="current" zh="当前" />
                   </span>
                 )}
-              </button>
+              </Link>
             ))}
           </div>
           {(persistentWrong.length > 0 || mastered.length > 0) && (
@@ -231,7 +213,6 @@ export function IeltsReportView({
         </div>
       )}
 
-      {/* weakness summary */}
       <div className="card-specular mt-5 rounded-2xl bg-surface p-5">
         <p className="text-[14px] leading-relaxed text-ink">
           {wrong.length === 0 ? (
@@ -256,7 +237,6 @@ export function IeltsReportView({
         )}
       </div>
 
-      {/* per-question list */}
       <div className="mt-5 space-y-2">
         {questions.map((q) => {
           const isOpen = open.has(q.number);
@@ -315,7 +295,6 @@ export function IeltsReportView({
 
               {isOpen && q.explanation && (
                 <div className="enter space-y-3 border-t border-line px-4 py-4 text-[13px] leading-relaxed">
-                  {/* evidence FIRST — where the answer lives */}
                   <div className="rounded-xl bg-accent/[0.06] p-3.5">
                     <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-accent-text">
                       <Locate size={12} />
@@ -404,7 +383,6 @@ export function IeltsReportView({
         })}
       </div>
 
-      {/* whole-paper strategy guide */}
       {officialGuide && (
         <div className="card-specular mt-5 rounded-2xl bg-surface p-5">
           <h3 className="text-[14px] font-semibold text-ink">
@@ -414,7 +392,6 @@ export function IeltsReportView({
         </div>
       )}
 
-      {/* passage — paragraphs with evidence sentences highlighted */}
       <div className="card-specular mt-5 rounded-2xl bg-surface p-5">
         <button type="button" onClick={() => setShowPassage((s) => !s)} className="press flex w-full items-center justify-between text-left">
           <h3 className="text-[14px] font-semibold text-ink">
@@ -464,7 +441,6 @@ export function IeltsReportView({
         )}
       </div>
 
-      {/* synonyms + core words side by side on wide screens */}
       {(synonyms.length > 0 || coreWords.length > 0) && (
         <div className="mt-5 grid gap-4 sm:grid-cols-2">
           {synonyms.length > 0 && (

@@ -3,9 +3,6 @@
 import { T } from "@/components/i18n";
 import type { MissionCounters } from "@/lib/types";
 
-/* ── Evidence funnel — the product's core intellectual property, made visible
- * Exposed → Understood → Retrieved → Used → Retained. Quiet bars, real
- * counts; never a score, never XP. Seeing is not knowing. */
 
 const STAGES: { key: keyof MissionCounters; en: string; zh: string }[] = [
   { key: "exposure", en: "Exposed", zh: "接触" },

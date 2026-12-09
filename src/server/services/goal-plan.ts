@@ -14,9 +14,6 @@ import { buildReadiness } from "./readiness";
 
 type ActionBucket = "measure" | "push" | "hold";
 
-/* The next step per skill and situation. "measure": no graded samples yet —
- * the skill cannot even be placed against the target. "push": measured and
- * below target. "hold": at or past target. */
 const ACTION: Record<string, Record<ActionBucket, { href: string; en: string; zh: string }>> = {
   reading: {
     measure: { href: "/ielts", en: "Import a full reading practice report with a band estimate", zh: "导入一份带估分的完整阅读练习报告" },
@@ -42,7 +39,6 @@ const ACTION: Record<string, Record<ActionBucket, { href: string; en: string; zh
 
 const CET_ACTION = { href: "/cet", en: "Keep practising in the CET section", zh: "到四六级练习里继续" };
 
-/** Fixed display order of the four IELTS skills (any other skill follows). */
 const IELTS_ORDER = ["reading", "listening", "writing", "speaking"];
 
 function bucketOf(state: SkillReadiness["state"]): ActionBucket {
@@ -93,8 +89,6 @@ export async function buildGoalPlan(ref: LearnerRef, exam: ExamProfile): Promise
   }
 
   const overallBand = evidenceMean(skills.flatMap((s) => s.currentBand ?? []));
-  // the ladder climbs the first skill that is measured AND still short of
-  // the target — the one place where progress toward the goal is countable
   const climb = supportsTarget ? priority.find((s) => s.gap !== null && s.gap > 0) : undefined;
 
   return {

@@ -21,7 +21,6 @@ async function upsertConfig(key: string, value: string): Promise<void> {
     .onConflictDoUpdate({ target: appConfig.key, set: { value, updatedAt: Date.now() } });
 }
 
-// ── Immersion level (topbar quick switch) ──────────────────────────────────
 
 export async function saveAIProviderConfigAction(input: {
   baseUrl: string;
@@ -52,11 +51,7 @@ export async function clearAIProviderConfigAction(): Promise<{ ok: boolean }> {
   return { ok: true };
 }
 
-// ── Reading Lab: ad-hoc word target (articles without pre-set targets) ──────
 
-/** Saves a tapped word as a custom chunk (own bank + retrieval item) and
- *  returns everything the Lab needs to study it, mirroring the page-level
- *  toTarget derivation. Keeps generation judging/activation untouched. */
 export async function addWordTargetAction(input: {
   word: string;
   meaningEn?: string;
@@ -115,7 +110,6 @@ export async function addWordTargetAction(input: {
   };
 }
 
-/** One tiny real completion to verify the endpoint + key actually work. */
 export async function testAIProviderConfigAction(input?: {
   baseUrl?: string;
   apiKey?: string;
@@ -126,15 +120,12 @@ export async function testAIProviderConfigAction(input?: {
   let useBase = saved.live ? saved.baseUrl : undefined;
   const formBase = input?.baseUrl?.trim();
   if (formBase) {
-    // A filled-in URL must itself be valid and public — never silently
-    // fall back to the saved config and report a misleading pass.
     const check = await checkPublicHttpUrl(formBase);
     if (!check.ok) return { ok: false, message: check.error };
     useBase = check.url;
   }
   if (!useBase) return { ok: false, message: "No Base URL configured" };
 
-  // The saved key only ever travels to the SAVED base URL. Testing a new
   // address requires its own key in the form — no credential phishing.
   const cfg = loadAIProviderConfig();
   const sameHost = cfg != null && useBase === cfg.baseUrl;
@@ -157,7 +148,7 @@ export async function testAIProviderConfigAction(input?: {
         max_tokens: 8,
         messages: [{ role: "user", content: "Reply with exactly: ok" }],
       }),
-      redirect: "manual", // a redirecting "endpoint" is a probe vector — never follow
+      redirect: "manual",
       signal: AbortSignal.timeout(20_000),
     });
     if (res.status >= 300 && res.status < 400) {

@@ -16,7 +16,6 @@ export async function POST(req: Request) {
   const lookup = await lookupWord(word);
 
   if (isLiveConfigured()) {
-    // Live: context-aware analysis first, dictionary as fallback.
     try {
       const result = await getProvider().word({ word, sentenceContext });
       return NextResponse.json(result);
@@ -29,7 +28,6 @@ export async function POST(req: Request) {
     const analysis = buildWordAnalysis(lookup, sentenceContext);
     const glossary = lookupGlossary(word);
     if (glossary) {
-      // glossary overlay: curated example + collocations win over raw ECDICT
       analysis.example = glossary.entry.example;
       analysis.collocations = glossary.entry.collocations;
       analysis.meaningZh = `${analysis.meaningZh.split("\n")[0]}（${glossary.entry.meaningZh}）`;

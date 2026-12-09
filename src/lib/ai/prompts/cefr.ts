@@ -1,7 +1,3 @@
-/* ── V13 CEFR Level Prompts (IELTS only) — real behavioral differences ─────
- * These are NOT "original + 'B1'" — each level changes what the AI should
- * DO: task difficulty, feedback depth, language complexity expectations,
- * and follow-up behavior. The Resolver appends these only for IELTS. */
 
 export type CefrLevel = "A2" | "B1" | "B2" | "C1";
 

@@ -20,12 +20,11 @@ export async function fetchIeltscbReport(params: IeltscbReportParams): Promise<I
   try {
     res = await fetch(url, {
       headers: {
-        // plain browser-ish identity; no cookies, no auth headers, ever
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
         Accept: "application/json, text/plain, */*",
         Referer: "https://www.ieltscb.com/Report/indexread",
       },
-      redirect: "manual", // 3xx → treat as auth/routing problem, never follow
+      redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (e) {
@@ -34,7 +33,6 @@ export async function fetchIeltscbReport(params: IeltscbReportParams): Promise<I
   }
 
   if (res.status >= 300 && res.status < 400) {
-    // A login redirect means the report now requires a session.
     return { ok: false, code: "AUTH_REQUIRED", message: "ieltscb asked for a login (redirect) — this report needs an authenticated session.", httpStatus: res.status };
   }
   if (res.status === 401 || res.status === 403) {

@@ -4,10 +4,6 @@ import { attemptBandEvidence, evidenceMean, retrievalAccuracy } from "@/lib/evid
 import { rankByNeed } from "@/lib/focus-policy";
 import { asLearner, type AttemptRow, type LearnerRef } from "@/server/services/learner";
 
-/* ── Error Pattern Detection ────────────────────────────────────────────────
- * Groups isolated errors into recurring patterns. "interested on" ×3 isn't
- * three separate mistakes — it's one pattern: "interested + wrong preposition".
- * Patterns drive Retrieval Engine scheduling and Weakest Link computation. */
 
 export interface ErrorPattern {
   key: string;
@@ -19,7 +15,6 @@ export interface ErrorPattern {
   status: ErrorStatus;
 }
 
-/** Detect recurring error patterns from the user's error bank. */
 export async function detectErrorPatterns(ref: LearnerRef): Promise<ErrorPattern[]> {
   const rows = await asLearner(ref).errors();
 
@@ -28,7 +23,6 @@ export async function detectErrorPatterns(ref: LearnerRef): Promise<ErrorPattern
   const grouped = new Map<string, ErrorPattern>();
 
   for (const e of rows) {
-    // ── Pattern 1: same wrong form repeatedly ────────────────────────────
     const repeatKey = `repeat:${e.wrongForm}`;
     const existing = grouped.get(repeatKey);
     if (existing) {
@@ -47,7 +41,6 @@ export async function detectErrorPatterns(ref: LearnerRef): Promise<ErrorPattern
       });
     }
 
-    // ── Pattern 2: preposition errors with the same headword ─────────────
     if (e.category === "preposition") {
       const headword = e.wrongForm.split(/\s+/)[0]?.toLowerCase() ?? "";
       if (headword.length > 2) {
@@ -75,7 +68,6 @@ export async function detectErrorPatterns(ref: LearnerRef): Promise<ErrorPattern
       }
     }
 
-    // ── Pattern 3: category clustering (3+ errors in same category) ──────
     const catCount = rows.filter((r) => r.category === e.category && r.status !== "resolved").length;
     if (catCount >= 3) {
       const catKey = `cat:${e.category}`;
@@ -98,8 +90,6 @@ export async function detectErrorPatterns(ref: LearnerRef): Promise<ErrorPattern
   return [...grouped.values()].sort((a, b) => b.occurrences - a.occurrences).slice(0, 8);
 }
 
-/* ── Dynamic Learning Profile ──────────────────────────────────────────────
- * Every dimension computed from real learning events. No mock data. */
 
 export interface DimensionScore {
   key: string;

@@ -4,7 +4,6 @@ import { CetPracticeView } from "./view";
 
 export const dynamic = "force-dynamic";
 
-/* ── CET written-test practice — sections per the official syllabus ──────── */
 
 export default async function CetPracticePage() {
   const cu = await requireUser();

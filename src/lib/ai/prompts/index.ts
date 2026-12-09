@@ -1,7 +1,3 @@
-/* ── AI prompt profiles per exam goal (V8) ──────────────────────────────────
- * Shared rules live here; exam-specific learning priorities live in the
- * sibling files. The profile is appended to task prompts as context — task
- * schemas stay identical across exams, so parsing/validation never branches. */
 
 import type { ExamProfile } from "@/lib/exam-profiles";
 import { examConfig } from "@/lib/exam-profiles";

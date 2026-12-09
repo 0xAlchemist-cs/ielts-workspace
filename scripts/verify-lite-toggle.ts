@@ -1,26 +1,3 @@
-/* ── Step-04 regression: toggling today's mission lite/full must preserve
- * the mission row and all recorded progress ────────────────────────────────
- *
- * toggleTodayLite used to DELETE the daily_missions row and regenerate the
- * plan from scratch: new mission id, freshly selected content, a fresh
- * review batch — and every trace of the morning's work gone (done step
- * statuses, speaking.rounds, retrieval.doneCount, the counters column the
- * progress service accumulates into). Afternoon mode switches silently
- * erased real learning evidence.
- *
- * Contract after the fix: the toggle is an IN-PLACE, atomic update of the
- * same row — same id, same date, all done statuses and counters preserved.
- * Only PENDING/SKIPPED steps change availability:
- *   expand  (→ full): skipped optional steps re-enable (listening backfills
- *     a content when one exists, deep takes notice's first targets, transfer
- *     reopens), retrieval batch extends from the canonical queue, minute
- *     budgets restore to full;
- *   contract (→ lite): unfinished optional steps skip, budgets shrink.
- * DONE steps are never reopened; mission counters never reset.
- *
- * Runs on an ISOLATED database; production app.db only opened READ-ONLY.
- *
- * Run: npx tsx scripts/verify-lite-toggle.ts   */
 
 import fs from "node:fs";
 import path from "node:path";
@@ -73,8 +50,8 @@ const latinBody = (word: string) =>
 
 async function main() {
   const { db } = await import("../src/db");
-  const { users, learningProfiles, appConfig, contents, chunks, retrievalItems, dailyMissions } = await import("../src/db/schema");
-  const { eq, and } = await import("drizzle-orm");
+  const { users, learningProfiles, appConfig, contents, dailyMissions } = await import("../src/db/schema");
+  const { eq } = await import("drizzle-orm");
   const { toggleTodayLite, markStepDone, getTodayMission, bumpMissionSpeakingRounds } = await import("../src/server/services/mission");
 
   const [u] = await db.insert(users).values({ name: "__lite_toggle__" }).returning({ id: users.id });
@@ -91,7 +68,6 @@ async function main() {
     body: latinBody("afternoon listening"), minutes: 8, examProfile: "ielts",
   }).returning({ id: contents.id });
 
-  // A morning's worth of work recorded on a LITE mission
   const plan = {
     lite: true,
     length: "quick" as const,
@@ -104,8 +80,6 @@ async function main() {
     transfer: { cueCard: "A skill you want to learn", part3: ["Why?", "How?"], status: "skipped" as const },
   };
   const counters = { exposure: 4, understood: 3, retrieved: 5, used: 2, retained: 1 };
-  // local date, same source as getTodayMission (toISOString is UTC and
-  // diverges from the local key between midnight and +08:00)
   const { todayKey } = await import("../src/lib/text");
   const [m0] = await db.insert(dailyMissions).values({
     userId: uid, date: todayKey(),
@@ -113,7 +87,6 @@ async function main() {
   }).returning({ id: dailyMissions.id });
   const missionId = m0.id;
 
-  /* ── T1 · expand lite → full: same row, progress intact, options reopen ── */
   const nowFull = await toggleTodayLite(uid);
   const m1 = await getTodayMission(uid);
   check("T1: toggle returns the new mode (false = full)", nowFull === false);
@@ -145,7 +118,6 @@ async function main() {
     c1 != null && JSON.stringify(c1.counters) === JSON.stringify(counters),
     c1 ? JSON.stringify(c1.counters) : "n/a");
 
-  /* ── T2 · contract full → lite: unfinished options skip, done survives ── */
   const nowLite = await toggleTodayLite(uid);
   const m2 = await getTodayMission(uid);
   check("T2: toggle returns the new mode (true = lite)", nowLite === true);
@@ -167,9 +139,8 @@ async function main() {
     ?? { counters: null as unknown as object };
   check("T2: counters column still intact", JSON.stringify(c2.counters) === JSON.stringify(counters));
 
-  /* ── T3 · rapid double toggle: idempotent on progress, same row ── */
-  await toggleTodayLite(uid); // → full
-  await toggleTodayLite(uid); // → lite
+  await toggleTodayLite(uid);
+  await toggleTodayLite(uid);
   const m3 = await getTodayMission(uid);
   const p3 = m3?.plan as import("../src/lib/types").MissionPlan;
   check("T3: rapid double toggle keeps the same row", m3?.id === missionId);
@@ -180,7 +151,6 @@ async function main() {
     ?? { counters: null as unknown as object };
   check("T3: counters column survived the round trip", JSON.stringify(c3.counters) === JSON.stringify(counters));
 
-  /* ── T4 · progress functions keep working on the same row after toggles ── */
   await markStepDone(uid, "retrieval");
   await bumpMissionSpeakingRounds(uid);
   const m4 = await getTodayMission(uid);
@@ -192,21 +162,9 @@ async function main() {
   check("T4: mission status recomputed completed when all steps settled",
     m4?.status === "completed", `status=${m4?.status}`);
 
-  /* ── T5 · no duplicate missions were ever created ── */
   const rows = await db.select().from(dailyMissions).where(eq(dailyMissions.userId, uid));
   check("T5: exactly one mission row for today (no duplicates)", rows.length === 1, `rows=${rows.length}`);
 
-  /* ── T6 · lite-placeholder reading slot backfills on expand (pure logic) ──
-   * A listening-primary day in lite mode stores a contentId-0 "No reading
-   * available" placeholder (status done) — that done is NOT user progress.
-   * Expanding must fill the slot with a real pick and restore the notice
-   * step's targets. The full DB path (pickContent → noticeChunksFor →
-   * canonical extras → single UPDATE) is exercised end-to-end by verify-pm ③;
-   * here we pin the plan-reshaping rule at the function level. (Driving a
-   * second mission through drizzle in THIS process trips an order-sensitive
-   * drizzle/better-sqlite3 param-binding quirk — the same flow passes in a
-   * fresh process and in verify-pm, so it is a test-infra artifact, not
-   * product behavior.) */
   const { applyLiteToggle } = await import("../src/server/services/mission");
   const placeholderPlan = {
     lite: true,

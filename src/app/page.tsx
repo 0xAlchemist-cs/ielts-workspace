@@ -6,7 +6,7 @@ import { ArrowRight, Check } from "lucide-react";
 import { db } from "@/db";
 import { chunkEvents as chunkEventsT, reviewHistory as reviewHistoryT, vocabularies as vocabT } from "@/db/schema";
 import { requireUser } from "@/server/current-user";
-import { generateTodayMission } from "@/server/services/mission";
+import { generateTodayMission, type MissionStep } from "@/server/services/mission";
 import { getStudyDayCount, getTodayEvidence, getReturningToday } from "@/server/services/progress";
 import { projectTomorrow, readMemoryPressure } from "@/server/services/planner";
 import { buildSessionPlan } from "@/server/services/session-plan";
@@ -20,10 +20,6 @@ import { LiteToggle } from "./lite-toggle";
 import { plural } from "@/lib/plural";
 import type { MissionPlan } from "@/lib/types";
 
-/* ── Today — a learning starting point, not a dashboard ────────────────────
- * First screen answers one question: "What should I do now?" Everything that
- * explains the system lives behind /profile (progressive disclosure). A user
- * with no history yet sees a single welcome card instead of a control room. */
 
 function greeting() {
   const h = new Date().getHours();
@@ -38,11 +34,7 @@ export default async function HomePage() {
   const userId = cu.user.id;
   const mission = await generateTodayMission(userId);
   const plan = mission.plan as MissionPlan;
-  // one Learner pass for everything rendered after the mission exists
   const L = learner(userId, cu.profile);
-  // beginner = no learning history AND hasn't seen the tour (tour completion
-  // sets the tour_done cookie via completeTourAction). Once the tour is done
-  // the three history probes are not needed at all.
   const tourDone = (await cookies()).get("tour_done")?.value === "1";
   const hasHistory = tourDone || (await Promise.all([
     db.select({ id: chunkEventsT.id }).from(chunkEventsT).where(eq(chunkEventsT.userId, userId)).limit(1),
@@ -52,7 +44,6 @@ export default async function HomePage() {
   const bilingual = (cu.profile.immersionLevel ?? 1) <= 2;
   const g = greeting();
 
-  /* ── Beginner: one card, one button — the loop is taught at /welcome ──── */
   if (!hasHistory) {
     return (
       <div className="mx-auto flex min-h-[70vh] w-full max-w-[560px] flex-col justify-center">
@@ -91,27 +82,13 @@ export default async function HomePage() {
   ]);
   const now = new Date().getTime();
 
-  // START target: the first unfinished step of today's plan (never a dead link)
-  const stepHrefs: { href: string; done: boolean; skipped: boolean }[] = [
-    { href: plan.reading.contentId ? `/read/${plan.reading.contentId}` : "/library", done: plan.reading.status === "done", skipped: plan.reading.status === "skipped" },
-    { href: plan.listening.contentId ? `/listen/${plan.listening.contentId}` : "/library", done: plan.listening.status === "done", skipped: plan.listening.status === "skipped" },
-    { href: plan.notice.contentId ? `/read/${plan.notice.contentId}` : "/library", done: plan.notice.status === "done", skipped: plan.notice.status === "skipped" },
-    { href: "/review", done: plan.retrieval.status === "done", skipped: plan.retrieval.status === "skipped" },
-    { href: "/external", done: plan.speaking.status === "done", skipped: plan.speaking.status === "skipped" },
-    { href: "/ielts", done: plan.transfer.status === "done", skipped: plan.transfer.status === "skipped" },
-  ];
   const allDone = mission.status === "completed";
-  // V13.1: the session is the primary flow — one guided pass through all pending activities
   const startHref = allDone ? "/profile#trajectory" : "/session";
-  const doneCount = stepHrefs.filter((st) => st.done).length;
+  const trackedSteps: MissionStep[] = ["reading", "listening", "notice", "retrieval", "speaking", "transfer"];
+  const doneCount = trackedSteps.filter((key) => plan[key].status === "done").length;
 
-  // V16 hardening: ONE source of truth for the day's activity count and minute
-  // estimate — the same shared builder /session renders from (the pilot caught
-  // Today's plan-length ranges disagreeing with the session's summed minutes).
   const sessionSummary = await buildSessionPlan(plan, cu.user.examProfile, userId);
 
-  // the day's action, in learner words — never the engine's skill path.
-  // V16: a rescue day says so honestly (the planner already decided the day
   // is about steadying memory — the title must not pretend it's new learning)
   const dueNow = items.filter((i) => i.dueAt <= now).length;
   const isRescue = plan.rationale?.planWhy?.mode === "rescue";
@@ -133,7 +110,6 @@ export default async function HomePage() {
       zh: "根据你最近的学习情况，这些表达需要再练。",
     } : null;
 
-  // today's quiet progress line — real counts only, hidden on a quiet day
   const progressBits: { en: string; zh: string }[] = [];
   if (evidence.reviewAnswers > 0)
     progressBits.push({
@@ -146,9 +122,6 @@ export default async function HomePage() {
       zh: `用出 ${evidence.activated + evidence.usedInOutput} 个`,
     });
 
-  // V16 Q3 — "what's next after finishing": when today is done, the planner's
-  // existing two-scenario projection (same call /review uses) states tomorrow
-  // in one honest line. No new scheduling logic — pure reuse.
   let tomorrowLine: { en: string; zh: string } | null = null;
   if (allDone) {
     const t0 = new Date();
@@ -166,7 +139,6 @@ export default async function HomePage() {
 
   return (
     <div className="space-y-14">
-      {/* ── Hero ─────────────────────────────────────────────────────────── */}
       <header>
         <p className="t-caption">
           {new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
@@ -177,8 +149,6 @@ export default async function HomePage() {
         </h1>
       </header>
 
-      {/* ── Today's practice — THE primary surface, FIRST thing the eye meets
-   * (V16 Q1: what to do today is answered before anything else) ────────── */}
       <section className="card-specular rounded-card bg-surface p-6 sm:p-8">
         <div className="flex items-center justify-between gap-3">
           <span className="t-section">
@@ -234,8 +204,6 @@ export default async function HomePage() {
               </>
             )}
           </p>
-          {/* V16 Q3 — after finishing: what happened today + what tomorrow
-           * brings, from the planner's existing projection */}
           {allDone && tomorrowLine && (
             <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-3">
               <T en="Tomorrow: " zh="明天：" />
@@ -245,7 +213,6 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* ── Today's expression — warm-up item from your own memory, SECOND ── */}
       {expr && (
         <section className="rounded-card bg-surface p-5 sm:p-6">
           <div className="flex items-center justify-between gap-3">
@@ -301,7 +268,6 @@ export default async function HomePage() {
         </section>
       )}
 
-      {/* ── Today's quiet progress line — secondary, real counts ─────────── */}
       {progressBits.length > 0 && (
         <p className="text-[12px] text-ink-3">
           <T en="Today · " zh="今天 · " />

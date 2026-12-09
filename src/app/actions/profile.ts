@@ -1,7 +1,5 @@
 "use server";
 
-/* ── Learning profile & onboarding settings ── split from src/app/actions.ts (step-11); the original
- *  module re-exports these unchanged — UI call sites keep working. */
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -12,7 +10,6 @@ import { getActiveExam, getCurrentUser, setActiveExam } from "@/server/current-u
 import { isExamProfile } from "@/lib/exam-profiles";
 import { generateTodayMission } from "@/server/services/mission";
 
-// ── Immersion level (topbar quick switch) ──────────────────────────────────
 
 export async function setExamProfileAction(exam: string): Promise<void> {
   if (!isExamProfile(exam)) return;
@@ -43,8 +40,6 @@ export async function setDailyMinutesAction(minutes: number): Promise<void> {
   revalidatePath("/");
 }
 
-/** V9: learning level (CEFR) — adapts recommendations & speaking prompts;
- * never touches history. IELTS-profile surface, but harmless if called. */
 export async function setLearningLevelAction(level: string): Promise<void> {
   if (level !== "A2" && level !== "B1" && level !== "B2" && level !== "C1") return;
   const cu = await getCurrentUser();
@@ -56,7 +51,6 @@ export async function setLearningLevelAction(level: string): Promise<void> {
   revalidatePath("/", "layout");
 }
 
-/** V12.1: IELTS target band — readiness recalculates against it; history never touched. */
 export async function setTargetBandAction(band: number | null): Promise<void> {
   const cu = await getCurrentUser();
   if (!cu || cu.user.examProfile !== "ielts" || (band !== null && !Number.isFinite(band))) return;
@@ -68,7 +62,6 @@ export async function setTargetBandAction(band: number | null): Promise<void> {
   revalidatePath("/");
 }
 
-// ── Onboarding ──────────────────────────────────────────────────────────────
 
 export async function quickStartAction(): Promise<void> {
   const existing = await getCurrentUser();
@@ -158,5 +151,3 @@ export async function updateProfileAction(formData: FormData): Promise<void> {
   revalidatePath("/profile");
   revalidatePath("/");
 }
-
-// ── Learning events ────────────────────────────────────────────────────────

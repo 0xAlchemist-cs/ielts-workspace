@@ -17,7 +17,6 @@ import { Segmented } from "@/components/motion";
 import { btn, inputCls } from "@/components/ui";
 import { applyTheme } from "@/components/theme";
 
-/* ── Settings view — quiet cards, one decision per row ────────────────────── */
 
 function Row({
   titleEn,
@@ -64,7 +63,6 @@ type AIStatus = {
   source: "settings" | "env" | "none";
 };
 
-/** AI provider card — fill the key here; no .env.local editing, no restart. */
 function AIProviderCard({ status }: { status: AIStatus }) {
   const router = useRouter();
   const [baseUrl, setBaseUrl] = useState(status.baseUrl ?? "");
@@ -95,13 +93,11 @@ function AIProviderCard({ status }: { status: AIStatus }) {
   const test = () =>
     startTest(async () => {
       setMsg(null);
-      // Test what's in the form; fall back to the saved config for empty fields.
       const r = await testAIProviderConfigAction({
         baseUrl: baseUrl.trim() || undefined,
         apiKey: apiKey.trim() || undefined,
         model: model.trim() || undefined,
       });
-      // A passing test on unsaved form values is NOT a connection yet — remind.
       const unsaved = apiKey.trim() !== "" || baseUrl.trim() !== (status.baseUrl ?? "");
       setMsg(
         r.ok
@@ -257,10 +253,10 @@ export function SettingsView({
   immersionLevel: number;
   dailyMinutes: number;
   aiStatus: AIStatus;
-  learningLevel?: string; // V9: present only for the IELTS profile
-  examLabel: string; // V12.1: goal card
+  learningLevel?: string;
+  examLabel: string;
   examZh: string;
-  targetBand: number | null; // IELTS only
+  targetBand: number | null;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -388,9 +384,6 @@ export function SettingsView({
   );
 }
 
-/* ── V9: Learning level (IELTS profile only) ──────────────────────────────
- * CEFR lives here, not in Progress. Changing it adapts recommendations and
- * speaking prompts — never deletes learning history. Deliberate confirm. */
 
 const LEVELS: { value: string; en: string; zh: string }[] = [
   { value: "A2", en: "A2 · Elementary — everyday basics, simple sentences", zh: "A2 · 基础——日常简单表达" },
@@ -399,7 +392,6 @@ const LEVELS: { value: string; en: string; zh: string }[] = [
   { value: "C1", en: "C1 · Advanced — precise, natural, abstract", zh: "C1 · 高级——准确、自然、抽象" },
 ];
 
-/* ── V12.1: Learning goal — exam + (IELTS) target band ──────────────────── */
 
 const BANDS = [5, 5.5, 6, 6.5, 7, 7.5, 8];
 

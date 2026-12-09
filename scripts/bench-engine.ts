@@ -34,11 +34,6 @@ const REPS = Math.max(1, Number(process.env.BENCH_REPS ?? 5));
 const SCALE = Math.max(1, Number(process.env.BENCH_SCALE ?? 1));
 const DAY = 86_400_000;
 
-/** Statement ceilings per entry point (scale 1), calibrated so that the code
- *  before the Learner pass breaches them: its counts were 65 (mission), 33
- *  (decision), 12 (queue), 25 (story), 20 (dashboard), 102 / 37 (home). The
- *  headroom left covers optional reads only (a vocab card's audio probe, a
- *  fallback path) — an N+1 adds at least one statement per item. */
 const QUERY_BUDGETS: Record<string, number> = {
   "generateTodayMission (fresh day)": 62,
   "computeMissionDecision": 26,
@@ -68,7 +63,6 @@ type Measure = { n: number; sqlMs: number; tables: Map<string, number> };
 type Row = { name: string; queries: number; sqlMs: number; totalMs: number; tables?: Map<string, number> };
 
 async function main() {
-/* ── instrumentation ────────────────────────────────────────────────────── */
 const { sqlite } = await import("../src/db");
 const origPrepare = sqlite.prepare.bind(sqlite);
 let live: Measure | null = null;
@@ -114,7 +108,7 @@ async function measure(
     await fn();
     const wall = performance.now() - t0;
     live = null;
-    if (i === 0) continue; // warm-up
+    if (i === 0) continue;
     runs.push(s);
     walls.push(wall);
   }
@@ -140,7 +134,6 @@ function print(rows: Row[]) {
   }
 }
 
-/* ── fixture: one synthetic active learner on top of the real corpus ────── */
 const { db } = await import("../src/db");
 const schema = await import("../src/db/schema");
 const { eq, isNull } = await import("drizzle-orm");
@@ -230,7 +223,6 @@ async function seedLearner(scale: number): Promise<number> {
         const state = successCount === 0 ? "exposure" : i % 5 === 0 ? "usage" : i % 3 === 0 ? "retention" : "retrieval";
         return {
           ...e, userId: uid,
-          // 40% overdue · 30% due within 24h · 30% future
           dueAt: phase < 4 ? now - (1 + phase * 2) * DAY : phase < 7 ? now + 6 * 60_000 : now + (3 + phase) * DAY,
           successCount, failCount, easeFactor: 2.3, intervalDays: 3,
           learningState: {
@@ -266,7 +258,6 @@ async function seedLearner(scale: number): Promise<number> {
       timesUsed: i % 3 === 0 ? 2 : 1, completionStatus: i % 2 ? "completed" : "in_progress",
     })));
   }
-  // 30 daily snapshots: speaking accelerates, writing plateaus — trajectory has real shapes to detect
   await bulk(schema.learningSnapshots, Array.from({ length: 30 }, (_, d) => ({
     userId: uid, date: todayKey(new Date(now - (29 - d) * DAY)),
     snapshot: {
@@ -288,7 +279,6 @@ async function cleanup(uid: number) {
   await db.delete(schema.users).where(eq(schema.users.id, uid));
 }
 
-/* ── the measured surface ───────────────────────────────────────────────── */
 const missionSvc = await import("../src/server/services/mission");
 const contentSel = await import("../src/server/services/content-selection");
 const retention = await import("../src/server/services/retention");
@@ -311,7 +301,6 @@ const uid = await seedLearner(SCALE);
 const clearMission = async () => {
   await db.delete(dailyMissions).where(eq(dailyMissions.userId, uid));
 };
-// the home page's reads: one Learner shared by every service after the mission exists
 const homeCalls = async () => {
   const m = await missionSvc.generateTodayMission(uid);
   const L = learnerSvc.learner(uid);
@@ -383,7 +372,6 @@ flush();
 await cleanup(uid);
 console.log("\n[bench-engine] learner removed — gate database left as found");
 
-/* ── budget verdict (--budget): statement counts only ────────────────────── */
 if (BUDGET) {
   console.log("\n── query budgets ──");
   let failed = 0;

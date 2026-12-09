@@ -1,16 +1,9 @@
 import { db } from "../src/db";
 import { ieltsTasks } from "../src/db/schema";
 import { and, eq } from "drizzle-orm";
-import { contentFingerprint } from "../src/server/services/content-selection";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-/* ── IELTS Writing Task 1 chart question bank ────────────────────────────────
- * Source: hai2131/IELTS-essays-task-1 via MikeWu597/IELTS_Writing_Task1_Band9_Answers
- * (1516 rows → 281 unique questions). Each task carries the chart description
- * inside the prompt (no external images) and the band-9 sample + per-criterion
- * scores in `explanations`. Idempotent: skips already-imported prompts.
- * Run: npx tsx scripts/import-task1-bank.ts */
 
 interface Row {
   topic: string;

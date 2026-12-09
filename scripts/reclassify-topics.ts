@@ -3,12 +3,6 @@ import { contents } from "../src/db/schema";
 import { eq } from "drizzle-orm";
 import { isReadableContent } from "../src/server/services/content-selection";
 
-/* ── Topic reclassification ──────────────────────────────────────────────────
- * The topic column mixed SOURCES ("cambridge reading", "worksheet") with
- * SUBJECTS. Learners filter by subject: education, environment, technology…
- * This script classifies every readable content into IELTS-frequent topics
- * via title-weighted + body keyword scoring. Idempotent — safe to re-run.
- * Run: npx tsx scripts/reclassify-topics.ts */
 
 const TOPIC_KEYWORDS: Record<string, string[]> = {
   education: ["school", "student", "universit", "college", "course", "teach", "educat", "campus", "lecture", "tutorial", "exam", "academic", "tuition", "graduate", "scholar", "curriculum", "classroom", "study"],

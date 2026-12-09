@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Badge, btn, inputCls } from "@/components/ui";
 import { Segmented, toast } from "@/components/motion";
 import { T, useBilingual } from "@/components/i18n";
-import { importContentAction, assessDifficultyAction } from "@/app/actions";
+import { importContentAction } from "@/app/actions";
 import { FileImport } from "./import-panel";
 import { ImportsManager } from "./imports-manager";
 import { IeltscbImport } from "./ieltscb-panel";
@@ -17,7 +17,6 @@ interface Item {
   title: string;
   topic: string;
   cefr: string;
-  /** V9 honesty gate: false = imported but never difficulty-analyzed */
   showLevel: boolean;
   difficulty: number;
   vocabDensity: number;
@@ -40,7 +39,6 @@ interface AnalysisResult {
 type Tab = "library" | "add";
 type FilterType = "all" | "reading" | "listening";
 
-/* Persona: weak-English reader — topic chips carry a Chinese twin. */
 const TOPIC_ZH: Record<string, string> = {
   education: "教育",
   environment: "环境",
@@ -69,30 +67,23 @@ export function LibraryView({
   contents: Item[];
   imports: import("./imports-manager").ImportRow[];
   importSummary: { total: number; ready: number; needsAttention: number };
-  userLevel?: string; // V9: IELTS-only difficulty layer
-  isIelts?: boolean; // V14: IELTSCB report import is an IELTS feature
-  examSuffix?: string; // V12: exam name for CET goals ("CET-4"); IELTS stays quiet
+  userLevel?: string;
+  isIelts?: boolean;
+  examSuffix?: string;
   examSuffixZh?: string;
 }) {
   const bilingual = useBilingual();
   const [tab, setTab] = useState<Tab>("library");
   const [filter, setFilter] = useState<FilterType>("all");
-  // Nav entries share the /library route and differ only by ?type= — a
-  // query-only navigation re-renders but does NOT remount this component,
   // so the filter follows the live search param (applied after mount so SSR
-  // and the first client render agree; manual chip picks hold until the
-  // next URL change).
   const searchParams = useSearchParams();
   useEffect(() => {
     const t = searchParams.get("type");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- sync filter to URL param (incl. query-only navigations)
     setFilter(t === "reading" || t === "listening" ? t : "all");
-    // deep link straight to the Add tab (external report import entry)
     if (searchParams.get("add") === "1") setTab("add");
   }, [searchParams]);
   const [topic, setTopic] = useState("all");
-  // the bank holds hundreds of items — render progressively instead of one
-  // giant list; reset whenever the visible set changes
   const PAGE = 24;
   const [limit, setLimit] = useState(PAGE);
   const topics = [...new Set(contents.map((c) => c.topic))];
@@ -166,8 +157,6 @@ export function LibraryView({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-ink group-hover:text-accent-text">{c.title}</h3>
-                    {/* V9 honesty: imported-but-unanalyzed material shows no level
-                     * badge — the internal estimate never reaches the display */}
                     {c.showLevel && <Badge tone="neutral">{c.cefr}</Badge>}
                     <Badge tone="neutral">{c.topic}</Badge>
                     {c.ieltsRelevance >= 4 && <Badge tone="accent">IELTS {c.ieltsRelevance}/5</Badge>}
@@ -220,7 +209,7 @@ function AddContentPanel({
   onImported: (id: number, type: "reading" | "listening") => void;
   imports: import("./imports-manager").ImportRow[];
   importSummary: { total: number; ready: number; needsAttention: number };
-  userLevel?: string; // V9: set only for the IELTS profile (difficulty layer)
+  userLevel?: string;
   isIelts?: boolean;
 }) {
   const [text, setText] = useState("");  const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);

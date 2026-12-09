@@ -1,11 +1,3 @@
-/** V14 IELTSCB Reading URL Import verification — deterministic, offline
- *  (runs against the saved real fixture) + one LIVE round-trip when
- *  IELTSCB_LIVE=1. Covers spec §27: URL parser, API validation, adapter,
- *  evidence mapping, answer semantics, preview, confirm, duplicate strategy,
- *  error routing, readiness consumption. V14.1 adds: import diagnostics,
- *  passages-array foundation, image fallback, sentence-tagged passage
- *  display, error-type derivation, attempt-history integrity, scoring copy.
- *  Run: npm run test:ieltscb */
 import { readFileSync } from "node:fs";
 import { and, eq } from "drizzle-orm";
 import { db } from "../src/db";
@@ -24,9 +16,6 @@ function check(name: string, cond: boolean, extra = "") {
 }
 
 const REAL_URL = "https://www.ieltscb.com/Report/indexread?paper_id=121&classify=2&chapters_id=905&p_type=8&tid=6596156";
-/** fixture is the real report above, but confirm-path tests run under a
- *  synthetic tid so they NEVER collide with the user's real import of this
- *  passage (duplicate detection is real data, not test state) */
 const TEST_URL = REAL_URL.replace("tid=6596156", "tid=990001111");
 
 async function main() {
@@ -36,7 +25,6 @@ async function main() {
   let taskId: number | null = null;
 
   try {
-    /* ── 1 · URL parser ─────────────────────────────────────────────────── */
     const p1 = parseIeltscbReportUrl(REAL_URL);
     check("① URL parser extracts all params", p1.ok && p1.params.paperId === 121 && p1.params.classify === 2 && p1.params.chaptersId === 905 && p1.params.pType === 8 && p1.params.tid === 6596156);
     check("① URL parser rejects garbage", !parseIeltscbReportUrl("not a url").ok);
@@ -49,19 +37,16 @@ async function main() {
     const p2 = parseIeltscbReportUrl(REAL_URL.replace("/Report/", "/report/"));
     check("① URL parser accepts lowercase /report/ (browser address bar form)", p2.ok && p2.params.paperId === 121);
 
-    /* ── 2 · envelope validation ────────────────────────────────────────── */
     check("② envelope accepts e=9999", validateIeltscbEnvelope({ e: "9999", m: "ok", data: { question_list: {} } as never }).ok);
     const bad = validateIeltscbEnvelope({ e: "1001", m: "请先登录" });
     check("② envelope maps login errors to AUTH_REQUIRED", !bad.ok && bad.code === "AUTH_REQUIRED");
     const bad2 = validateIeltscbEnvelope({ e: "1002", m: "boom" });
     check("② envelope maps other codes to API_ERROR", !bad2.ok && bad2.code === "API_ERROR");
 
-    /* ── 3 · unit helpers ───────────────────────────────────────────────── */
     check("③ htmlToText strips tags + nbsp", htmlToText("A.<br /><b>cold</b>&nbsp;weather") === "A. cold weather");
     check("③ splitAnswerVariants handles / and |", splitAnswerVariants("anchor| ship's anchor |an anchor ").join("~") === "anchor~ship's anchor~an anchor");
     check("③ tolerantEqual ignores case/punct", tolerantEqual("A.  Babylonians", "a babylonians"));
 
-    /* ── 4 · adapter vs saved REAL fixture ─────────────────────────────── */
     const envelope = JSON.parse(readFileSync("data/ieltscb-samples/report-121-905-6596156.json", "utf-8")) as { data: never };
     const raw = envelope.data;
     const params = parseIeltscbReportUrl(REAL_URL)!.ok ? ({ paperId: 121, classify: 2, chaptersId: 905, pType: 8, tid: 6596156 } as const) : null;
@@ -89,7 +74,6 @@ async function main() {
       (test.questions.find((q) => q.number === 9)?.acceptedAnswers.length ?? 0) === 3 &&
       !!test.questions.find((q) => q.number === 9)?.acceptedAnswers.includes("ship’s anchor"));
 
-    /* ── 4b · V14.1: passages array + diagnostics + image fallback ─────── */
     check("④b passages array (test foundation) keeps single-passage shape", test.passages.length === 1 && test.passages[0] === test.passage);
     const diag = buildImportDiagnostics(test, null, { responseHash: "a".repeat(64), importDurationMs: 123 });
     check("④b diagnostics: 9 stages, fetch+api success", diag.stages.length === 9 && diag.stages.filter((s) => s.stage === "fetch" || s.stage === "api").every((s) => s.status === "success"));
@@ -102,7 +86,6 @@ async function main() {
     check("④b error type: no-synonym matching → 定位偏差", deriveErrorType({ userAnswer: "E", type: "matching_information", paraphrases: [] }).zh === "定位偏差");
     check("④b error type: fill-in → 词汇产出缺口", deriveErrorType({ userAnswer: "no", type: "diagram_label", paraphrases: [] }).zh === "词汇产出缺口");
 
-    /* ── 4c · V14.1 §4: sentence-tagged passage display ────────────────── */
     const display = buildPassageDisplay(test);
     const taggedSentences = display.flatMap((p) => p.sentences.filter((s) => s.tags.length > 0));
     const q1Sentence = taggedSentences.find((s) => s.tags.includes("Q1"));
@@ -110,8 +93,6 @@ async function main() {
     check("④c Q1 sentence tagged + carries the freezing evidence", !!q1Sentence && /freezing/i.test(q1Sentence.text));
     check("④c tags come only from source markers (Q12/Q13 absent as warned)", !taggedSentences.some((s) => s.tags.includes("Q12")));
 
-    /* ── 5+6 · temp user, then preview + confirm (offline, raw injected;
- *         synthetic tid can never collide with real imports) ─────────── */
     const [u] = await db.insert(users).values({ name: "__ieltscb_verify__", examProfile: "ielts" }).returning();
     uid = u.id;
     await db.insert(learningProfiles).values({ userId: uid, cefr: "B2", immersionLevel: 1, dailyMinutes: 45 });
@@ -140,11 +121,9 @@ async function main() {
     check("⑥ attempt: score 15 band 3 (2/13 → scaled 6/40)", att1?.score === 15 && att1?.band === 3, `got score=${att1?.score} band=${att1?.band}`);
     check("⑥ attempt: band labeled passage reference, NOT official band", (att1Responses.external?.bandBasis ?? "").includes("passage practice reference"));
 
-    /* ── 7 · error routing: synonym misses → vocabulary errors ─────────── */
     const routed = await db.select().from(errorsT).where(and(eq(errorsT.userId, uid), eq(errorsT.sourceModule, "ieltscb_reading")));
     check("⑦ wrong Q2 (agriculture=farming) banked as vocabulary", routed.some((e) => e.category === "vocabulary" && e.wrongForm === "farming" && e.correctForm === "agriculture"));
 
-    /* ── 8 · duplicate: same tid → update, never a second attempt ──────── */
     const before = (await db.select().from(ieltsAttempts).where(eq(ieltsAttempts.userId, uid))).length;
     const questionsBefore = ((await db.select().from(ieltsTasks).where(eq(ieltsTasks.id, taskId!)))[0]?.questions as unknown[])?.length;
     const c2 = await confirmIeltscbImport(uid, TEST_URL, { raw });
@@ -153,7 +132,6 @@ async function main() {
     check("⑧ same report re-import → updated, attempts untouched", c2.ok && c2.action === "updated" && before === after);
     check("⑧ question set is static source data (re-import changes nothing)", questionsBefore === 13 && questionsAfter === 13);
 
-    /* ── 9 · same material re-tested (new tid) → attempt-added ─────────── */
     const RETEST_URL = TEST_URL.replace("tid=990001111", "tid=990001112");
     const c3 = await confirmIeltscbImport(uid, RETEST_URL, { raw });
     check("⑨ re-test same passage → new attempt, same task", c3.ok && c3.action === "attempt-added" && c3.taskId === taskId);
@@ -167,9 +145,6 @@ async function main() {
       reading?.evidenceCount === 2 && reading.bandedSamples === 0 && reading.meanBand === null && reading.state === "building",
       reading?.why.en);
 
-    /* ── 12 · V14.2 external-practice收口 + internal mock retired ────────
-     * config-level assertions (import the real modules) + source guards
-     * (fs) that keep the retirement from silently regressing */
     const coaches = await import("../src/lib/external-coaches");
     check("⑫ external coach config: one GPT covers speaking + listening", coaches.EXTERNAL_COACHES.length >= 1 && coaches.EXTERNAL_COACHES.some((c) => c.skill === "both" && c.url.startsWith("https://chatgpt.com/")));
     check("⑫ IELTSCB entries defined from config (user-supplied reading list, no invented deep links)", coaches.IELTSCB_URL === "https://www.ieltscb.com/" && coaches.IELTSCB_READING_URL === "https://www.ieltscb.com/ReadQuestion/listpage?classify=2");
@@ -198,9 +173,7 @@ async function main() {
     }
     check("⑫ mock exam UI + API + service retired", !mockExamExists);
 
-    /* ── 13 · V15 P0 收缩: navigation + redirects + merges ────────────── */
     const navPrimary = sidebar.match(/const PRIMARY: Item\[[\s\S]*?\];/)?.[0] ?? "";
-    const navMore = sidebar.match(/const MORE: Item\[[\s\S]*?\];/)?.[0] ?? "";
     check("⑬ primary nav = exactly Today/Practice/Library/Progress",
       ['href: "/"', "href: \"/practice\"", "href: \"/library\"", "href: \"/progress\""].every((h) => navPrimary.includes(h)) && !navPrimary.includes("/memory"));
     check("⑬ removed entries absent from nav (Memory/External/Lab/Speaking/Mock)",
@@ -239,7 +212,6 @@ async function main() {
     check("⑬ IELTS external practice covers all four skills incl. Writing",
       readSrc("src/app/ielts/external-practice.tsx").includes('key: "writing"'));
 
-    /* ── 14 · V15.4 first-use journey ─────────────────────────────────── */
     const chooser = readSrc("src/app/welcome/chooser.tsx");
     const flowDone = readSrc("src/app/welcome/flow.tsx");
     check("⑭ first-use: what-this-is sentence on the chooser (records → system plans next)",
@@ -256,7 +228,6 @@ async function main() {
       readSrc("src/app/profile/view.tsx").includes("2+ days") &&
       readSrc("src/app/progress/view.tsx").includes("Nothing recorded yet"));
 
-    /* ── 11 · LIVE round-trip (network; only with IELTSCB_LIVE=1) ─────── */
     if (process.env.IELTSCB_LIVE === "1") {
       const live = await buildIeltscbPreview(REAL_URL);
       check("⑪ LIVE: fetch+adapt real URL without cookies", live.ok && live.preview.questions.length === 13 && live.preview.summary.correctCount === 2);
@@ -266,8 +237,6 @@ async function main() {
       check("⑪ LIVE round-trip skipped (set IELTSCB_LIVE=1)", true);
     }
 
-    /* ── 15 · saved-HTML import (site renders reports from login session;
-     *      no tid in URLs anymore — the user saves the rendered page) ──── */
     const { htmlAnswerIsCorrect, parseIeltscbHtmlReport } = await import("../src/lib/ieltscb/html-report");
     const { confirmIeltscbHtmlImport } = await import("../src/server/services/ieltscb-import");
 
@@ -295,12 +264,10 @@ async function main() {
     const notIeltscb = parseIeltscbHtmlReport("<html><body>hello</body></html>");
     check("⑮ HTML parser rejects non-ieltscb pages", !notIeltscb.ok && notIeltscb.code === "NOT_IELTSCB_PAGE");
 
-    // integration: attach a saved-HTML attempt onto an existing import
     if (uid != null) {
       const before = await confirmIeltscbHtmlImport(uid, FIXTURE_HTML);
       check("⑮ HTML import without prior material → MATERIAL_NOT_IMPORTED", !before.ok && before.code === "MATERIAL_NOT_IMPORTED");
 
-      // seed a minimal import of the SAME test key (chapters 906/paper 131) the API path would have created
       const [seedTask] = await db.insert(ieltsTasks).values({
         taskType: "reading_passage", skill: "reading", difficulty: 3, topic: "general",
         prompt: "fixture passage", content: "fixture", questions: [], source: "ieltscb",
@@ -329,19 +296,16 @@ async function main() {
       check("⑮ HTML import attaches attempt to existing material", after.ok && after.action === "attempt-added");
       if (after.ok) {
         const [row] = await db.select().from(ieltsAttempts).where(eq(ieltsAttempts.id, after.attemptId));
-        // 2 correct of 5 graded (blank rows count as wrong — site semantics)
         check("⑮ HTML attempt scores like the site (blanks wrong, variants ok)", row.score === 40 && row.band != null);
         const resp = row.responses as { answers: Record<string, string> };
         check("⑮ HTML attempt carries answers + via=saved-html", resp.answers["0"] === "D" && resp.answers["3"] === "" && (resp as { external?: { via?: string } }).external?.via === "saved-html");
       }
-      // cleanup seeded fixture rows (the shared finally cleans uid's attempts/imports/tasks/errors)
       await db.delete(ieltscbImports).where(and(eq(ieltscbImports.userId, uid), eq(ieltscbImports.paperId, 131)));
       await db.delete(ieltsTasks).where(eq(ieltsTasks.id, seedTask.id));
     }
 
     console.log(`\n${pass} passed, ${fail} failed`);
   } finally {
-    // ── cleanup: temp user + everything the import wrote ──────────────────
     if (uid != null) {
       await db.delete(ieltscbImports).where(eq(ieltscbImports.userId, uid));
       await db.delete(ieltsAttempts).where(eq(ieltsAttempts.userId, uid));

@@ -10,7 +10,6 @@ export default async function WritingPage() {
   const cu = await requireUser();
   const userId = cu.user.id;
 
-  // Targeted Writing: pick chunks due for writing activation from the engine
   // eslint-disable-next-line react-hooks/purity -- force-dynamic server component
   const dueThreshold = Date.now() + 2 * 86_400_000;
   const dueItems = await db

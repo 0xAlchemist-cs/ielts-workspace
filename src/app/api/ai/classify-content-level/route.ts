@@ -8,10 +8,6 @@ import { isLiveConfigured } from "@/lib/ai";
 import { examConfig } from "@/lib/exam-profiles";
 import { badRequest, readJsonBody } from "@/lib/request";
 
-/** POST /api/ai/classify-content-level — IELTS-only (V9): classify a stored
- * material's language difficulty with the AI provider and persist level +
- * evidence. Import runs this automatically when AI is live; the button in the
- * UI runs it on demand. Never fakes a result: no AI → clear error. */
 
 export async function POST(req: Request) {
   const userId = await getUserIdOrNull();
@@ -34,7 +30,6 @@ export async function POST(req: Request) {
   if (!content) return NextResponse.json({ error: "not found" }, { status: 404 });
 
   const provider = getProvider();
-  if (!provider.classifyContentLevel) return badRequest("Provider cannot classify.");
 
   try {
     const result = await provider.classifyContentLevel({
@@ -42,11 +37,7 @@ export async function POST(req: Request) {
       content: content.body,
       resourceType: content.type,
     });
-    // Confidence floor AND mock guard (round-3): a low-confidence result (e.g.
-    // non-English text where the model admits a placeholder) OR an offline
     // fallback (FallbackProvider after a live error carries isMock) must never
-    // be persisted as a real level — the honest answer is "unknown", previous
-    // cefr stays. The manual path now matches the import path.
     if (result.isMock || result.confidence < 0.4) {
       return NextResponse.json({
         ok: true,
@@ -65,7 +56,6 @@ export async function POST(req: Request) {
       .where(eq(contentsT.id, contentId));
     return NextResponse.json({ ok: true, ...result });
   } catch (e) {
-    // never persist an invalid classification — leave the previous state
     return NextResponse.json({ error: `Classification failed: ${(e as Error).message.slice(0, 160)}` }, { status: 502 });
   }
 }

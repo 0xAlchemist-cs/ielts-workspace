@@ -1,10 +1,6 @@
-/** V12.2.1 CET completion verification — writing AI feedback + exam timer.
- * Real configs asserted (30/25/40/30 and 30/30/40/30); timer flows exercised
- * in test mode (seconds not minutes). Temp users, surgical cleanup.
- * Run: npm run test:cet-completion */
 import { eq } from "drizzle-orm";
 import { db } from "../src/db";
-import { cetExamSessions, cetTasks, errors as errorsT, learningProfiles, users } from "../src/db/schema";
+import { cetExamSessions, errors as errorsT, learningProfiles, users } from "../src/db/schema";
 import { getActiveExam, setActiveExam } from "../src/server/current-user";
 import { getProvider } from "../src/lib/ai";
 import {
@@ -31,7 +27,6 @@ async function main() {
   const originalExam = await getActiveExam();
   const uids: number[] = [];
   try {
-    // ── Writing AI feedback ──────────────────────────────────────────────────
     const provider = getProvider();
     const fb4 = await provider.cetWritingFeedback!({
       exam: "cet4", section: "writing",
@@ -50,12 +45,9 @@ async function main() {
     check("feedback is practice guidance (mock labels itself honestly)", fb4.isMock === true || fb4.isMock === false);
     check("no official score language in feedback output",
       !JSON.stringify(fb4).includes("official score") && !JSON.stringify(fb4).includes("官方成绩"));
-    // AI failure fallback is structural: FallbackProvider catches to mock
     check("AI failure degrades to mock (structural)", typeof fb4.isMock === "boolean");
 
-    // Error Bank / Memory integration happens through submitCetAttempt (test:cet covers)
 
-    // ── Timer configs (real, official) ─────────────────────────────────────
     check("CET-4 official: 30/25/40/30 = 125",
       EXAM_SECTION_MINUTES.cet4.writing === 30 && EXAM_SECTION_MINUTES.cet4.listening === 25 &&
       EXAM_SECTION_MINUTES.cet4.reading === 40 && EXAM_SECTION_MINUTES.cet4.translation === 30 &&
@@ -67,37 +59,29 @@ async function main() {
     check("test mode uses seconds (never waits minutes)",
       TEST_SECTION_SECONDS.cet4.writing === 30 && TEST_SECTION_SECONDS.cet4.listening === 20);
 
-    // ── Timer flow (test mode, service-level) ──────────────────────────────
     await setActiveExam("cet4");
     const u4 = await mkUser("__cetcomp4__", "cet4");
     uids.push(u4);
     const s0 = await startExamSession(u4, "cet4", true);
     check("session starts at writing with fresh clock", s0.currentSection === "writing" && !s0.submitted);
     check("writing remaining ≈ 30s (test mode)", (s0.sections.writing?.remainingMs ?? 0) <= 30_000);
-    // resume (refresh-safety): same session, clock keeps running
     const s0b = await startExamSession(u4, "cet4", true);
     check("resume returns the SAME session (refresh-safe)", s0b.sessionId === s0.sessionId && s0b.examStartTime === s0.examStartTime);
-    // advance writing → listening
     const s1 = await advanceSection(u4, s0.sessionId, "writing", true, {}, "my essay draft");
     check("writing → listening (timedOut recorded)", s1?.currentSection === "listening" && s1.timedOut.includes("writing"));
-    // idempotent double-advance (rapid clicks): same state
     const s1b = await advanceSection(u4, s0.sessionId, "writing", true, {}, "dup");
     check("double advance is idempotent", s1b?.currentSection === "listening");
-    // advance through to submission
-    const s2 = await advanceSection(u4, s0.sessionId, "listening", false, { "0": "A" });
-    const s3 = await advanceSection(u4, s0.sessionId, "reading", false, { "0": "B" });
+    await advanceSection(u4, s0.sessionId, "listening", false, { "0": "A" });
+    await advanceSection(u4, s0.sessionId, "reading", false, { "0": "B" });
     const s4 = await advanceSection(u4, s0.sessionId, "translation", false, {}, "my translation");
     check("full sequence ends submitted", s4?.submitted === true);
-    // answers preserved per section
     const [row] = await db.select().from(cetExamSessions).where(eq(cetExamSessions.id, s0.sessionId)).limit(1);
     const answers = row.answers as Record<string, { freeText?: string }>;
     check("all 4 sections' answers preserved", !!answers.writing && !!answers.listening && !!answers.reading && !!answers.translation && answers.writing.freeText === "my essay draft");
     check("submittedAt recorded (immutable)", row.submittedAt != null);
-    // cannot advance a submitted session
     const s5 = await advanceSection(u4, s0.sessionId, "writing", true, {});
     check("submitted session rejects further advance", s5 === null || s5.submitted);
 
-    // CET-6 session independence
     await setActiveExam("cet6");
     const u6 = await mkUser("__cetcomp6__", "cet6");
     uids.push(u6);
@@ -106,7 +90,6 @@ async function main() {
     const a6 = await advanceSection(u6, s6.sessionId, "writing", true, {}, "six essay");
     check("CET-6 advances identically", a6?.currentSection === "listening");
 
-    // IELTS untouched
     await setActiveExam("ielts");
     const live = await getLiveExamSession(u4, "cet4");
     check("live-session query scoped to exam (ielts switch does not disturb)", live === null || live.exam === "cet4");

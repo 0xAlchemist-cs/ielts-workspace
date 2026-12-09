@@ -1,55 +1,34 @@
-/** Shared session-plan builder — the SINGLE source of truth for what today's
- *  session contains. Both /session and the Today card read their activity
- *  count and minute estimate from here (V16 hardening: the beta pilot caught
- *  Today showing "4 activities · 45–60 min" while the session showed
- *  "5 items · 24 min" — two different reckonings for the same day).
- *
- *  Also owns the cold-start rule (beta pilot P1): when the learner's language
- *  library is EMPTY, the NOTICE and USE-IT activities deep-link to the
- *  existing Discover tab instead of dead-ending in an empty Library/bank.
- *  No new engine — pure routing of existing surfaces. */
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { chunks as chunksT } from "@/db/schema";
 import type { MissionPlan } from "@/lib/types";
+import type { MissionStep } from "./mission";
 
 export interface SessionActivity {
-  key: string;
-  type: string;
+  key: MissionStep;
   title: { en: string; zh?: string };
   desc: { en: string; zh: string };
   href: string;
   minutes: number;
-  /** difficulty vs learner level + why this piece — reading/listening only */
   strength?: { en: string | null; zh: string | null };
   why?: { en: string; zh: string };
-  /** cold-start: finishing requires the learner to have saved ≥1 real item */
   requiresItem?: boolean;
 }
 
 export interface SessionPlanSummary {
-  /** activities still pending, in execution order (what /session runs) */
   activities: SessionActivity[];
   /** position (1-based) of the current activity within ALL of today's
    *  non-skipped steps — stable denominator; done steps don't shrink it */
   position: number;
-  /** all non-skipped steps today, done + pending */
   totalCount: number;
-  /** minutes summed over ALL non-skipped steps (stable journey estimate) */
   totalMinutes: number;
-  /** minutes summed over PENDING steps only (what Today advertises) */
   pendingMinutes: number;
   pendingCount: number;
-  /** does the learner have ≥1 saved language item (chunk)? */
   hasItems: boolean;
 }
 
-type StepKey = "reading" | "listening" | "notice" | "deep" | "retrieval" | "speaking" | "transfer";
-
 const DISCOVER_HREF = "/chunks?tab=discover";
 
-/** Build one activity per plan step. `hasItems` only reroutes the two
- *  expression-dependent steps when the bank is empty (cold start). */
 function buildActs(plan: MissionPlan, examProfile: string, hasItems: boolean): SessionActivity[] {
   const acts: SessionActivity[] = [];
   const lite = !!plan.lite;
@@ -57,7 +36,7 @@ function buildActs(plan: MissionPlan, examProfile: string, hasItems: boolean): S
 
   if (plan.reading.contentId && plan.reading.status !== "skipped") {
     acts.push({
-      key: "reading", type: "reading",
+      key: "reading",
       title: plan.reading.title ? { en: plan.reading.title } : { en: "Read this article", zh: "读这篇文章" },
       desc: { en: "Read naturally — no test yet.", zh: "自然地读——现在还不考你。" },
       href: `/read/${plan.reading.contentId}`,
@@ -68,7 +47,7 @@ function buildActs(plan: MissionPlan, examProfile: string, hasItems: boolean): S
   }
   if (!lite && plan.listening.contentId && plan.listening.status !== "skipped") {
     acts.push({
-      key: "listening", type: "listening",
+      key: "listening",
       title: plan.listening.title ? { en: plan.listening.title } : { en: "Listen to this", zh: "听这段材料" },
       desc: { en: "Listen for the overall meaning.", zh: "听大意——谁在说什么、为什么。" },
       href: `/listen/${plan.listening.contentId}`,
@@ -81,7 +60,7 @@ function buildActs(plan: MissionPlan, examProfile: string, hasItems: boolean): S
     acts.push(
       cold
         ? {
-            key: "notice", type: "notice",
+            key: "notice",
             title: { en: "Notice useful expressions", zh: "注意有用的表达" },
             desc: {
               en: "Your bank is empty — find one expression first, then we'll continue. Pick a useful expression in Discover and save it.",
@@ -92,7 +71,7 @@ function buildActs(plan: MissionPlan, examProfile: string, hasItems: boolean): S
             requiresItem: true,
           }
         : {
-            key: "notice", type: "notice",
+            key: "notice",
             title: { en: "Notice useful expressions", zh: "注意有用的表达" },
             desc: { en: "While reading, tap the underlined expressions to save 2-3 to your bank.", zh: "阅读时点击划线的表达，存 2–3 个到你的语言库。" },
             href: plan.notice.contentId ? `/read/${plan.notice.contentId}` : plan.reading.contentId ? `/read/${plan.reading.contentId}` : "/library",
@@ -104,7 +83,7 @@ function buildActs(plan: MissionPlan, examProfile: string, hasItems: boolean): S
     acts.push(
       cold
         ? {
-            key: "deep", type: "deep",
+            key: "deep",
             title: { en: "Use one expression yourself", zh: "自己用一次" },
             desc: {
               en: "Pick one from the expressions you just found in Discover and write your own sentence with it.",
@@ -115,7 +94,7 @@ function buildActs(plan: MissionPlan, examProfile: string, hasItems: boolean): S
             requiresItem: true,
           }
         : {
-            key: "deep", type: "deep",
+            key: "deep",
             title: { en: "Use one expression yourself", zh: "自己用一次" },
             desc: { en: "Pick one expression and write your own sentence with it.", zh: "选一个表达，用一句话说说你自己的生活。" },
             href: "/chunks",
@@ -125,7 +104,7 @@ function buildActs(plan: MissionPlan, examProfile: string, hasItems: boolean): S
   }
   if (plan.retrieval.status !== "skipped") {
     acts.push({
-      key: "retrieval", type: "retrieval",
+      key: "retrieval",
       title: { en: "Recall from memory", zh: "凭记忆回忆" },
       desc: { en: "Answer from memory — that's what makes it stick.", zh: "凭记忆作答——这样才真正记得住。" },
       href: "/review",
@@ -134,7 +113,7 @@ function buildActs(plan: MissionPlan, examProfile: string, hasItems: boolean): S
   }
   if (!lite && plan.speaking.status !== "skipped") {
     acts.push({
-      key: "speaking", type: "speaking",
+      key: "speaking",
       title: { en: "Speaking practice", zh: "口语练习" },
       desc:
         examProfile === "ielts"
@@ -146,7 +125,7 @@ function buildActs(plan: MissionPlan, examProfile: string, hasItems: boolean): S
   }
   if (plan.transfer.status !== "skipped") {
     acts.push({
-      key: "transfer", type: "transfer",
+      key: "transfer",
       title: { en: "Use it in a new situation", zh: "在新情境中用一次" },
       desc:
         examProfile === "ielts"
@@ -171,11 +150,8 @@ export async function buildSessionPlan(
     .limit(1);
   const hasItems = itemRows.length > 0;
 
-  const all = buildActs(plan, examProfile, hasItems); // non-skipped steps, execution order
-  const pending = all.filter((a) => {
-    const step = plan[a.key as StepKey];
-    return step && step.status === "pending";
-  });
+  const all = buildActs(plan, examProfile, hasItems);
+  const pending = all.filter((a) => plan[a.key].status === "pending");
   const currentKey = pending[0]?.key;
   const position = currentKey ? all.findIndex((a) => a.key === currentKey) + 1 : all.length;
 

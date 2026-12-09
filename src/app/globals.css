@@ -1,42 +1,29 @@
 @import "tailwindcss";
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   UI/UX DESIGN SYSTEM V1 — Apple-inspired · Clean · Minimal · Premium · Calm
-   ───────────────────────────────────────────────────────────────────────────
-   Layers:  raw tokens (:root / .dark)  →  @theme inline  →  utilities
-   Spacing: Tailwind default 4px scale (1·2·3·4·6·8·12·16 = 4·8·12·16·24·32·48·64)
-   Motion:  150–250ms ease-out only · reduced-motion honored
-   ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Class-based dark mode (toggled on <html> by theme script) */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* ── Raw tokens · Light ──────────────────────────────────────────────────── */
 :root {
   color-scheme: light;
 
-  /* surfaces */
   --bg: #f9f9f9;            /* near-pure white canvas */
   --surface: #ffffff;       /* cards, sidebar */
   --surface-2: #f2f2f3;     /* wells, hover fills, secondary chrome */
 
-  /* text */
   --text-1: #1d1d1f;        /* primary — near black */
   --text-2: #6e6e73;        /* secondary */
   --text-3: #98989d;        /* tertiary / captions */
 
-  /* lines */
   --border: rgba(0, 0, 0, 0.085);
   --border-strong: rgba(0, 0, 0, 0.14);
 
-  /* accent — one restrained Apple blue */
   --accent: #0071e3;
   --accent-hover: #0066cf;
   --accent-quiet: rgba(0, 113, 227, 0.09);
   --accent-text: #0067c8;
   --on-accent: #fff;
 
-  /* status — used sparingly, state only (muted text variants for quiet use) */
   --success: #34c759;
   --success-text: #1f7a37;
   --warning: #ff9f0a;
@@ -44,7 +31,6 @@
   --error: #ff3b30;
   --error-text: #b84a44;
 
-  /* elevation — hairline first, shadow second (Apple) */
   --shadow-card: 0 0 0 0.5px var(--border), 0 1px 2px rgba(0, 0, 0, 0.03), 0 8px 28px rgba(0, 0, 0, 0.04);
   --shadow-card-hover: 0 0 0 0.5px var(--border-strong), 0 2px 6px rgba(0, 0, 0, 0.05), 0 16px 40px rgba(0, 0, 0, 0.08);
   --shadow-pop: 0 0 0 0.5px var(--border-strong), 0 4px 12px rgba(0, 0, 0, 0.08), 0 24px 64px rgba(0, 0, 0, 0.16);
@@ -54,25 +40,21 @@
   --chrome-bg: rgba(249, 249, 249, 0.78);
   --float-bg: rgba(255, 255, 255, 0.94);
 
-  /* motion — one voice */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --dur-fast: 150ms;
   --dur-base: 200ms;
   --dur-slow: 250ms;
 
-  /* radius scale */
   --r-sm: 8px;
   --r-md: 12px;
   --r-lg: 16px;
   --r-card: 20px;
   --r-modal: 24px;
 
-  /* scrollbars */
   --scrollbar-thumb: rgba(0, 0, 0, 0.16);
 }
 
-/* ── Raw tokens · Dark — Apple dark neutral system, never #FFF on #000 ────── */
 .dark {
   color-scheme: dark;
 
@@ -144,7 +126,6 @@
   --radius-modal: var(--r-modal);
 }
 
-/* ── Base ─────────────────────────────────────────────────────────────────── */
 html {
   scroll-behavior: smooth;
   background: var(--bg);
@@ -159,7 +140,6 @@ body {
   transition: background-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out);
 }
 
-/* Fine grain — barely-there premium texture (both modes) */
 body::after {
   content: "";
   position: fixed;
@@ -174,14 +154,12 @@ body::after {
   background: var(--accent-quiet);
 }
 
-/* Focus — always visible for keyboard, invisible for pointer */
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 4px;
 }
 
-/* ── Text inputs & textareas — quiet surface, hairline border, thin focus ── */
 .input-base,
 input[type="text"],
 input[type="email"],
@@ -212,7 +190,6 @@ select:focus {
   box-shadow: 0 0 0 3px var(--accent-quiet);
 }
 
-/* Scrollbars */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
@@ -229,7 +206,6 @@ select:focus {
   background: transparent;
 }
 
-/* ── Typography scale — never hand-write font-size again ──────────────────── */
 .t-display {
   font-size: clamp(2rem, 3vw, 2.5rem);
   line-height: 1.08;
@@ -293,7 +269,6 @@ select:focus {
   color: var(--text-3);
 }
 
-/* ── Interaction tints — barely-there fills (nav items, list rows) ────────── */
 .nav-selected {
   background: color-mix(in srgb, var(--text-1) 9%, transparent);
   animation: nav-pop 240ms var(--ease-out);
@@ -302,7 +277,6 @@ select:focus {
 .nav-hover:hover {
   background: color-mix(in srgb, var(--text-1) 3.5%, transparent);
 }
-/* the active pill stretches in from the left when navigation lands */
 @keyframes nav-pop {
   from {
     opacity: 0;
@@ -310,7 +284,6 @@ select:focus {
   }
 }
 
-/* ── Filter chips — selected state inverts correctly in both modes ───────── */
 .chip {
   background: var(--surface-2);
   color: var(--text-2);
@@ -331,8 +304,6 @@ select:focus {
 .text-title { font-size: 1.05rem; line-height: 1.3; letter-spacing: -0.015em; font-weight: 620; color: var(--text-1); }
 .text-caption { font-size: 0.72rem; line-height: 1.4; letter-spacing: 0.001em; color: var(--text-3); }
 
-/* ── Materials ────────────────────────────────────────────────────────────── */
-/* TopBar + floating UI only — never site-wide glass */
 .material-header {
   background: var(--chrome-bg);
   backdrop-filter: blur(20px) saturate(180%);
@@ -344,9 +315,6 @@ select:focus {
   -webkit-backdrop-filter: blur(24px) saturate(180%);
   box-shadow: var(--shadow-pop);
 }
-/* Sidebar — opaque canvas (glass stays reserved for top bar / floating
- * layers only: the sidebar spans full height and must never show text
- * bleeding through in engines without backdrop-filter) */
 .app-sidebar {
   background: var(--bg);
 }
@@ -398,7 +366,6 @@ html:has(.modal[open]) {
   }
 }
 
-/* ── Buttons — flat accent, hairline feedback, no gradients ───────────────── */
 .btn-apple {
   background: var(--accent);
   box-shadow: var(--shadow-button);
@@ -412,14 +379,12 @@ html:has(.modal[open]) {
   filter: brightness(0.94);
 }
 
-/* ── Page-width variants — labs opt into a wider canvas; focused pages opt out */
 .shell-wide {
   max-width: 80rem; /* 1280px — Reading / Listening / Writing / IELTS */
 }
 .shell-narrow {
   max-width: 44rem; /* 704px — Settings / Profile reading columns */
 }
-/* the app frame widens/narrows itself when the page declares a variant */
 .app-frame:has(> .shell-wide) {
   max-width: 82rem;
 }
@@ -427,7 +392,6 @@ html:has(.modal[open]) {
   max-width: 50rem;
 }
 
-/* ── Cards — hairline + quiet elevation ───────────────────────────────────── */
 .card-specular {
   box-shadow: var(--shadow-card);
   transition: box-shadow var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out);
@@ -439,7 +403,6 @@ html:has(.modal[open]) {
   }
 }
 
-/* Press states — spring release (easeOutBack) so taps feel physical */
 .press {
   transition: transform var(--dur-base) cubic-bezier(0.34, 1.56, 0.64, 1);
 }
@@ -447,10 +410,6 @@ html:has(.modal[open]) {
   transform: scale(0.96);
 }
 
-/* ── Page transition (app/template.tsx re-mounts per navigation) ───────────
- * Fade only — no translate/scale (transform on the wrapper breaks sticky
- * children mid-animation) and no fill mode (content must never wait on
- * the animation to become visible). */
 .page-enter {
   animation: page-fade 160ms var(--ease-out);
 }
@@ -460,7 +419,6 @@ html:has(.modal[open]) {
   }
 }
 
-/* ── Motion utilities ─────────────────────────────────────────────────────── */
 .stagger > * {
   opacity: 0;
   transform: translateY(6px);
@@ -488,7 +446,6 @@ html:has(.modal[open]) {
   }
 }
 
-/* ── Reading surface ──────────────────────────────────────────────────────── */
 .reader-text {
   font-size: 1.075rem;
   line-height: 2.05;
@@ -503,13 +460,10 @@ html:has(.modal[open]) {
 .reader-text .word:hover {
   background: var(--accent-quiet);
 }
-/* V4: the article reads like an article — tier marks carry no default
- * decoration; hover + tap are the only affordances. */
 .reader-text .word-advanced,
 .reader-text .word-rare {
   border-bottom: none;
 }
-/* study+ phases: tier tint stays, tap affordance gone */
 .reader-text .word-readonly {
   cursor: default;
 }
@@ -525,9 +479,6 @@ html:has(.modal[open]) {
   background: color-mix(in srgb, var(--text-1) 4.5%, transparent);
 }
 
-/* ── In-article target marks (Active Reading rail ↔ article link) ─────────
- * Unselected targets: dashed accent underline (distinct from the dotted
- * tier marks above). Selected: quiet accent fill + solid accent underline. */
 .reader-text .word-target {
   border-bottom: 2px dashed color-mix(in srgb, var(--accent) 55%, transparent);
 }
@@ -537,7 +488,6 @@ html:has(.modal[open]) {
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
-/* rail "locate" click: scroll-into-view + this flash */
 .reader-text [data-t].target-flash {
   animation: target-flash 1.4s var(--ease-out) 1;
 }
@@ -548,7 +498,6 @@ html:has(.modal[open]) {
   }
 }
 
-/* ── Focus reading mode (class on <html>, toggled by the read lab) ──────── */
 html.reading-focus .app-sidebar,
 html.reading-focus .app-topbar {
   display: none;
@@ -568,7 +517,6 @@ html.dark .border-black\/\[0\.05\] {
   border-color: var(--border);
 }
 
-/* ── Accessibility ────────────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

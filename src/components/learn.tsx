@@ -46,20 +46,17 @@ export function SaveChunkButton({
   );
 }
 
-/** The 8-dimension deep analysis view — shared by Reader drawer and Language Lab. */
 export function SentenceAnalysisView({
   analysis,
   corpusChunkIds,
   onDeepDive,
 }: {
   analysis: SentenceAnalysis;
-  corpusChunkIds?: Record<string, number>; // chunk text → corpus id
+  corpusChunkIds?: Record<string, number>;
   onDeepDive?: (chunkText: string) => void;
 }) {
   const a = analysis;
   const bilingual = useBilingual();
-  // Cached analyses (and live models) can repeat a chunk — the pills and the
-  // worth-storing panel would each render it twice. One chunk, one row.
   const detected = [...new Set(a.detectedChunks)];
   const sections: { title: string; zh: string; body: React.ReactNode }[] = [
     { title: "Meaning", zh: "含义", body: <div className="space-y-1"><div>{a.meaning}</div><ChineseReveal text={a.meaningZh} /></div> },
@@ -158,7 +155,6 @@ export function SentenceAnalysisView({
   );
 }
 
-/** Chinese stays behind an explicit reveal — Concept → English, not → Chinese → English. */
 export function ChineseReveal({ text, label = "中文" }: { text: string; label?: string }) {
   const [show, setShow] = useState(false);
   if (!text || text === "—" || !text.trim()) return null;
@@ -174,7 +170,6 @@ export function ChineseReveal({ text, label = "中文" }: { text: string; label?
   );
 }
 
-/** Save a free-form chunk (not in the corpus) with a quick meaning prompt. */
 export function CustomChunkSaver({ text }: { text: string }) {
   const [pending, start] = useTransition();
   const [saved, setSaved] = useState(false);

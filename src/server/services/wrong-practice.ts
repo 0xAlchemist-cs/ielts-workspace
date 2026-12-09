@@ -13,7 +13,6 @@ export interface WrongPracticeStart {
   ok: true;
   sessionId: string;
   errorId: number;
-  /** the mistake being practised (wrong form is the subject — fine to show) */
   wrongForm: string;
   category: string;
   why: { en: string; zh: string };
@@ -59,9 +58,6 @@ function describeSource(err: typeof errorsT.$inferSelect): { source: string; sou
   };
 }
 
-/** Start a practice session: loads the error (user-scoped → exam isolation is
- *  automatic: a CET user can never address an IELTS user's error), generates
- *  two fresh contexts via the drills prompt, issues a session id. */
 export async function startWrongPractice(userId: number, errorId: number): Promise<WrongPracticeStart | { ok: false; code: "NOT_FOUND"; message: string }> {
   const [err] = await db
     .select()
@@ -79,7 +75,7 @@ export async function startWrongPractice(userId: number, errorId: number): Promi
     explanation: err.explanation ?? undefined,
   };
   const provider = await getProvider();
-  const set: DrillSet = provider.drills ? await provider.drills(input) : mockDrills(input);
+  const set: DrillSet = await provider.drills(input);
   const items = set.items.filter((d) => d.context && d.answer);
   if (items.length < 2) {
     const fallback = mockDrills(input);
@@ -87,9 +83,6 @@ export async function startWrongPractice(userId: number, errorId: number): Promi
   }
 
   const { why } = describeSource(err);
-  // issue-then-use: persist the session so a later submission can prove the
-  // id was really issued (to THIS learner, for THIS error); sweep this
-  // learner's stale sessions (>24h) while we're here
   const sessionId = randomUUID();
   await db
     .delete(wrongPracticeSessions)

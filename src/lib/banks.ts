@@ -1,5 +1,3 @@
-// ── Static content banks used by the mission planner and lab pages ──────────
-// These are code constants rather than DB rows: they never change per user.
 
 export const speakingPromptByChunk: Record<string, string> = {
   "it turns out (that)": "Tell me about a time when something turned out completely different from what you expected.",
@@ -171,7 +169,7 @@ export const paraphraseBank: ParaphraseItem[] = [
 ];
 
 export interface CueCard {
-  topic: string; // matches content topics for mission transfer
+  topic: string;
   cueCard: string;
   part3: string[];
 }
@@ -209,43 +207,7 @@ export const cueCards: CueCard[] = [
   },
 ];
 
-export const grammarWeaknessOptions = [
-  "Tenses (past / present perfect)",
-  "Third person -s",
-  "Articles (a / the)",
-  "Prepositions",
-  "Conditional sentences",
-  "Word order",
-];
 
-export const speakingWeaknessOptions = [
-  "Fluency — long pauses",
-  "Vocabulary — words don't come",
-  "Pronunciation",
-  "Grammar while speaking",
-  "Fear of making mistakes",
-];
-
-export const listeningWeaknessOptions = [
-  "Connected speech (gonna, linking)",
-  "Speed of native speakers",
-  "Vocabulary while listening",
-  "Accents",
-  "Losing focus after 1 minute",
-];
-
-export const shadowingSentences: string[] = [
-  "I was going to go camping, but the weather looks bad.",
-  "I've been meaning to check that out for ages!",
-  "I was wondering if I could book a table for Saturday night.",
-  "It turns out that most office jobs can be done from anywhere.",
-  "When it comes to wildlife photography, you're sitting still for eleven hours.",
-  "As far as equipment is concerned, the cheapest modern camera is good enough.",
-];
-
-// ── Active Reading Lab banks ────────────────────────────────────────────────
-
-/** STEP 6 — Context transfer: rewrite the plain sentence using the chunk. */
 export const transferByChunk: Record<string, string> = {
   "take up": "This sofa occupies too much space in my living room.",
   "end up doing": "In the end, we finally stayed at home and ordered pizza instead of going out.",
@@ -267,7 +229,6 @@ export const transferByChunk: Record<string, string> = {
   "there is no denying (that)": "Nobody can deny that cities are getting noisier.",
 };
 
-/** STEP 8 — IELTS Part 3 style question per chunk. */
 export const ieltsQuestionByChunk: Record<string, string> = {
   "take up": "Why do you think modern people find it hard to take up new hobbies?",
   "end up doing": "Describe something you planned carefully that didn't work out. Why do plans often end up changing?",
@@ -298,42 +259,6 @@ export function transferPromptFor(chunk: string): { sentence: string | null; ins
     instruction: sentence
       ? `Rewrite this sentence using "${chunk}" instead of the plain wording:`
       : `Write ONE new sentence about a completely different area of your life (not today's article) using "${chunk}".`,
-  };
-}
-
-/** Targeted Writing: a natural essay prompt that IMPLIES the target chunks,
- *  never explicitly asking "use X". The learner should produce them because
- *  the topic demands it. */
-export function targetedWritingPrompt(chunks: string[]): { prompt: string; hint: string } {
-  // Map chunk themes to essay topics that naturally require those expressions
-  const themes: Record<string, { topic: string; question: string; naturalChunks: string[] }> = {
-    "have an impact on": { topic: "technology", question: "Many people believe that smartphones have had a significant impact on the way young people communicate. To what extent do you agree or disagree?", naturalChunks: ["have an impact on", "play a role in", "there is no denying"] },
-    "play a role in": { topic: "education", question: "Some people think that teachers play a crucial role in motivating students, while others believe motivation comes from within. Discuss both views and give your opinion.", naturalChunks: ["play a role in", "when it comes to", "have an impact on"] },
-    "there is no denying (that)": { topic: "environment", question: "There is growing concern about plastic pollution in the world's oceans. What are the main causes, and what solutions can you suggest?", naturalChunks: ["there is no denying", "have an impact on", "cut down on"] },
-    "a double-edged sword": { topic: "technology", question: "Technology has made our lives easier in many ways, but it has also created new problems. Do the advantages outweigh the disadvantages?", naturalChunks: ["a double-edged sword", "have an impact on", "play a role in"] },
-    "when it comes to": { topic: "work", question: "When it comes to choosing a career, some people prioritise salary while others value job satisfaction. Which do you think is more important?", naturalChunks: ["when it comes to", "as far as ... is concerned", "play a role in"] },
-    "end up doing": { topic: "habits", question: "Many people start new hobbies or exercise programmes with good intentions but end up giving up within weeks. Why does this happen, and what can be done?", naturalChunks: ["end up doing", "put off doing", "be supposed to"] },
-    "put off doing": { topic: "education", question: "Many students put off their assignments until the last minute. What are the causes of procrastination, and how can students overcome it?", naturalChunks: ["put off doing", "end up doing", "figure out"] },
-    "be supposed to": { topic: "society", question: "In many countries, young adults are supposed to become independent by a certain age, but an increasing number still live with their parents. What are the reasons for this trend?", naturalChunks: ["be supposed to", "end up doing", "have an impact on"] },
-    "run out of": { topic: "environment", question: "The world is running out of natural resources. What are the consequences of resource depletion, and what can individuals do to help?", naturalChunks: ["run out of", "cut down on", "have an impact on"] },
-    "cut down on": { topic: "health", question: "Doctors recommend that people cut down on sugar and processed foods. Why is this difficult for many people, and what could governments do to encourage healthier eating?", naturalChunks: ["cut down on", "run out of", "have an impact on"] },
-  };
-
-  // Find the best-matching theme for the given chunks
-  for (const chunk of chunks) {
-    const theme = themes[chunk];
-    if (theme) {
-      return {
-        prompt: theme.question,
-        hint: `This topic naturally calls for expressions like: ${theme.naturalChunks.join(", ")}. Try to use at least two of them.`,
-      };
-    }
-  }
-
-  // Generic fallback that works with any chunk about trends/opinions
-  return {
-    prompt: `In today's world, many aspects of daily life are changing rapidly. What do you think are the most significant changes, and what impact have they had on society? Write at least 250 words.`,
-    hint: `Your Retrieval Engine has selected these expressions for activation: ${chunks.join(", ")}. Find natural places to use them — the topic is broad enough to accommodate them.`,
   };
 }
 

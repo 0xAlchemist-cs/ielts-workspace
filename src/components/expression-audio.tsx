@@ -5,12 +5,6 @@ import { Volume2 } from "lucide-react";
 import { useSpeech } from "@/hooks/speech";
 import { T } from "@/components/i18n";
 
-/* Listen chip for the Today's expression card: plays the real recording when
- * the word has one (corpus vocab), else falls back to TTS so EVERY card can
- * be heard. Chip turns accent while playing — .chip-on convention.
- * The media element is JSX-mounted (React owns the ref — the compiler forbids
- * writing ref.current from handlers); replay-from-start is free because the
- * HTML media spec restarts ended elements on play(). */
 export function ExpressionAudio({ text, audioUrl }: { text: string; audioUrl?: string | null }) {
   const [filePlaying, setFilePlaying] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);

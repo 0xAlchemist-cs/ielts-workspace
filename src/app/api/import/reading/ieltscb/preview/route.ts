@@ -3,8 +3,6 @@ import { getUserIdOrNull } from "@/server/current-user";
 import { badRequest, readJsonBody } from "@/lib/request";
 import { buildIeltscbPreview } from "@/server/services/ieltscb-import";
 
-/** POST /api/import/reading/ieltscb/preview — fetch + adapt an IELTSCB
- *  report URL. Deterministic parser only (no AI); writes nothing. */
 
 export async function POST(req: Request) {
   const userId = await getUserIdOrNull();
@@ -39,7 +37,6 @@ export async function POST(req: Request) {
     diagnostics: preview.diagnostics,
     existing: preview.existing,
     parserVersion: preview.parserVersion,
-    // canonical test for the confirm step — kept out of raw (never needed twice)
     canonical: preview,
   });
 }

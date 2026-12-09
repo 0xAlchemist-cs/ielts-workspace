@@ -1,7 +1,4 @@
-/* ── IELTSCB /Report/show — raw payload types (ALL optional: never assume a
- *    field exists; the site may change shape) + canonical reading model ──── */
 
-/** Raw envelope: { e: "9999", m: "操作成功", data: {...} } */
 export interface IeltscbEnvelope {
   e?: string | null;
   m?: string | null;
@@ -42,8 +39,6 @@ export interface IeltscbCoreWordRow {
   url?: string | null;
 }
 
-/** One passage part: [0] is usually the subtitle (no label); A–H follow.
- *  `en` embeds evidence markers: <sentence data-tag='Q1' data-question='676'>…</sentence> */
 export interface IeltscbContentRow {
   id?: string | number | null;
   en?: string | null;
@@ -84,7 +79,6 @@ export interface IeltscbQuestionGroupRow {
   type?: string | null;
   real_type?: string | null;
   question_type?: string | null;
-  /** select_input groups carry the questions here; input groups leave it empty. */
   list?: {
     id?: string | null;
     number?: string | null;
@@ -96,8 +90,6 @@ export interface IeltscbQuestionGroupRow {
   }[] | null;
 }
 
-/** Answer card: text = USER answer, option_names = CORRECT answer (variants
- *  pipe-separated for fill-ins), isright = official grading of that submission. */
 export interface IeltscbAnswerCard {
   title?: string | null;
   duration?: string | null;
@@ -118,7 +110,6 @@ export interface IeltscbAnswerCard {
   }[] | null;
 }
 
-/* ── Canonical Reading model (site vocabulary never leaks past the adapter) ── */
 
 export type CanonicalQuestionType =
   | "matching_information"
@@ -137,7 +128,6 @@ export type CanonicalQuestionType =
 export interface CanonicalEvidence {
   questionNumber: number;
   paragraphLabel: string;
-  /** site analysis id ↔ <sentence data-question> */
   sentenceId: string | null;
   text: string;
 }
@@ -145,17 +135,11 @@ export interface CanonicalEvidence {
 export interface CanonicalExplanation {
   questionNumber: number;
   answer: string | null;
-  /** guide → 定位 (where to look + locator words) */
   officialGuide: string | null;
-  /** en → the evidence sentence in the passage */
   evidenceEn: string | null;
-  /** zh → evidence translation */
   evidenceZh: string | null;
-  /** stem → reasoning (解题思路) */
   officialReasoning: string | null;
-  /** related → paraphrase pair, e.g. "freezing weather=cold temperatures" */
   officialParaphrase: string | null;
-  /** full raw row preserved for future re-mapping */
   raw: IeltscbAnalysisRow;
 }
 
@@ -165,15 +149,12 @@ export interface CanonicalQuestion {
   questionText: string;
   options: string[];
   correctAnswer: string;
-  /** fill-in variants exactly as the site lists them — never invented */
   acceptedAnswers: string[];
   userAnswer: string | null;
-  isCorrect: boolean | null; // null = site didn't grade (missing answer row)
+  isCorrect: boolean | null;
   evidence: CanonicalEvidence[];
   explanation: CanonicalExplanation | null;
-  /** paraphrases harvested from the synonym list for THIS question number */
   paraphrases: { questionWord: string; passageWords: string }[];
-  /** raw site type ids, kept verbatim per spec (never guessed away) */
   rawMeta: { style?: string | null; realType?: string | null; questionType?: string | null; type?: string | null };
 }
 
@@ -183,9 +164,6 @@ export interface CanonicalQuestionGroup {
   instruction: string;
   options: string[];
   questions: CanonicalQuestion[];
-  /** V14.1 §6: source image asset when the site provides one (diagram labels
-   *  etc.). Null = honest fallback (instruction + question number), never
-   *  fabricated, never OCR-substituted. */
   imageUrl: string | null;
   imageType: string | null;
   imageSource: "ieltscb_group_img" | "none";
@@ -200,13 +178,11 @@ export type DiagnosticStatus = "success" | "warning" | "error";
 export interface ImportDiagnostic {
   stage: "fetch" | "api" | "passage" | "questions" | "answers" | "analysis" | "evidence" | "synonym" | "images";
   status: DiagnosticStatus;
-  /** human line, bilingual-safe (dev-facing English + zh where useful) */
   detail: string;
 }
 
 export interface ImportDiagnostics {
   parserVersion: string;
-  /** sha256 of the raw response body (null when fetch failed) */
   responseHash: string | null;
   /** fetch + adapt wall time, ms */
   importDurationMs: number | null;
@@ -214,10 +190,9 @@ export interface ImportDiagnostics {
 }
 
 export interface CanonicalParagraph {
-  label: string | null; // "A"…"H"; null = subtitle part
+  label: string | null;
   text: string;
   translation: string | null;
-  /** raw HTML preserved so evidence re-parsing is always possible */
   rawHtml: string;
 }
 
@@ -254,19 +229,13 @@ export interface CanonicalReadingTest {
   externalKey: { paperId: number; classify: number; chaptersId: number; pType: number; tid: number };
   title: string;
   breadcrumb: string | null;
-  /** primary passage (single-passage imports = the only one). V14 kept this
-   *  shape; V14.1 §7 adds `passages` for the future full-3-passage test while
-   *  single-passage imports keep working unchanged. */
   passage: CanonicalPassage;
-  /** all passages of the test (1 for today's per-passage reports) */
   passages: CanonicalPassage[];
   questionGroups: CanonicalQuestionGroup[];
-  questions: CanonicalQuestion[]; // flat, ordered by number
+  questions: CanonicalQuestion[];
   synonyms: CanonicalSynonym[];
   coreWords: CanonicalCoreWord[];
-  /** whole-paper strategy explanation (guide.analysis) — paper level, not per question */
   officialGuide: string | null;
-  /** answer-card summary */
   summary: {
     totalQuestions: number;
     correctCount: number | null;
@@ -276,18 +245,15 @@ export interface CanonicalReadingTest {
   warnings: IeltscbWarning[];
 }
 
-/** Preview payload — everything the confirm step needs, nothing written yet. */
 export interface IeltscbImportPreview extends CanonicalReadingTest {
   existing: {
     taskId: number;
     importRowId: number;
     importedAt: number;
-    /** exact same report (same tid) already imported */
     sameReport: boolean;
     attemptId: number | null;
   } | null;
   parserVersion: string;
-  /** V14.1 §2: per-stage import health */
   diagnostics: ImportDiagnostics;
 }
 

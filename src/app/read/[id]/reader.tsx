@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import Link from "next/link";
-import { addWordTargetAction, markStepAction, recordExposureAction, saveVocabAction, logEventAction } from "@/app/actions";
+import { addWordTargetAction, recordExposureAction, saveVocabAction, logEventAction } from "@/app/actions";
 import { Badge, MockBadge, btn } from "@/components/ui";
 import { Drawer, ElapsedWait, Fold, Modal, toast } from "@/components/motion";
 import { ChineseReveal, SentenceAnalysisView } from "@/components/learn";
@@ -10,14 +9,9 @@ import { T } from "@/components/i18n";
 import { AskTutor } from "@/components/ask-tutor";
 import type { SentenceAnalysis, WordAnalysis } from "@/lib/types";
 
-/* ── Active Reading Lab · Phase A (INPUT + NOTICE) ──────────────────────────
- * English-only article. Words are clicked, not translated: the learner
- * guesses FIRST (meaning + pos), then the English definition reveals,
- * Chinese stays behind an explicit request. The rail tracks today's
- * target expressions for the study session that follows. */
 
 export interface RailTarget {
-  chunkId: number; // user-owned chunk id
+  chunkId: number;
   corpusId?: number;
   text: string;
   meaningEn: string;
@@ -26,7 +20,6 @@ export interface RailTarget {
   saved: boolean;
 }
 
-/** A word tapped in the article, promoted to a study target (server-built). */
 export interface AdHocTarget {
   chunkId: number;
   retrievalItemId: number;
@@ -41,17 +34,13 @@ export interface AdHocTarget {
   ieltsQuestion: string;
 }
 
-/** Target expressions to mark inside the article text (id = chunkId). */
 export interface HighlightTarget {
   id: number;
   text: string;
   selected: boolean;
 }
 
-/** Map part-index → hit info for one sentence (first occurrence per target). */
 function targetHitsFor(parts: string[], targets: HighlightTarget[]) {
-  // split(/(\s+)/) interleaves words with whitespace parts — build a
-  // consecutive word subsequence and slide over that, mapping hits back.
   const partOfWord: number[] = [];
   const wordSeq: string[] = [];
   parts.forEach((p, i) => {
@@ -64,8 +53,6 @@ function targetHitsFor(parts: string[], targets: HighlightTarget[]) {
   const byPart = new Map<number, { hit: { id: number; selected: boolean }; isFirst: boolean }>();
   for (const t of targets) {
     let seq = t.text.toLowerCase().replace(/[^a-z'’\s-]/g, " ").split(/\s+/).filter(Boolean);
-    // try the full phrase first; articles often phrase the tail differently
-    // ("keep up with" vs "keep up") so fall back to shorter prefixes (min 2)
     while (seq.length >= 2) {
       let hit = false;
       for (let i = 0; i + seq.length <= wordSeq.length; i++) {
@@ -102,13 +89,10 @@ export function ArticlePhase({
   tiers: Record<string, string>;
   savedVocab: string[];
   onAddTarget?: (t: AdHocTarget) => void;
-  /** read phase = full word interaction; study+ keeps the article visible but quiet */
   interactive?: boolean;
-  /** rail (lab-level panel) asks to open a chunk's guess drawer */
   chunkToOpen?: RailTarget | null;
-  /** session targets marked in-text: selected ones get the accent underline */
   highlightTargets?: HighlightTarget[];
-  children?: React.ReactNode; // slot after the article (CTA etc.)
+  children?: React.ReactNode;
 }) {
   const [savedWords, setSavedWords] = useState<Set<string>>(new Set(savedVocab));
   const [wordCard, setWordCard] = useState<{ word: string; sentence: string; rect: DOMRect } | null>(null);
@@ -117,9 +101,6 @@ export function ArticlePhase({
   const [tutorOpen, setTutorOpen] = useState(false);
   const [tutorQuestion, setTutorQuestion] = useState("");
 
-  // the rail lives in the lab-level panel and requests this drawer via prop.
-  // Consumed during render, identity-guarded — the lab passes a fresh object
-  // per rail click, so the same chunk can be re-opened later.
   const [syncedChunk, setSyncedChunk] = useState<RailTarget | null>(null);
   if (chunkToOpen && chunkToOpen !== syncedChunk) {
     setSyncedChunk(chunkToOpen);
@@ -200,7 +181,6 @@ export function ArticlePhase({
   );
 }
 
-/* ── Sentence with word spans ─────────────────────────────────────────────── */
 
 function SentenceSpan({
   sentence,
@@ -230,7 +210,6 @@ function SentenceSpan({
         const key = word.toLowerCase();
         const tier = tiers[key] ?? "core";
         const saved = savedWords.has(key);
-        // read-only phases keep the tier tint but drop the tap affordance
         const cls = !interactive
           ? "word-readonly"
           : saved
@@ -240,7 +219,6 @@ function SentenceSpan({
               : tier === "rare"
                 ? "word word-rare"
                 : "word";
-        // in-text target mark rides on top of the tier class
         const hit = hits.get(i);
         const mark = hit ? (hit.hit.selected ? " word-target-on" : " word-target") : "";
         return (
@@ -267,7 +245,6 @@ function SentenceSpan({
   );
 }
 
-/* ── STEP 2 — Word quick-look: guess first, reveal after ─────────────────── */
 
 function WordQuickLook({
   card,
@@ -301,13 +278,15 @@ function WordQuickLook({
   const [addedTarget, setAddedTarget] = useState(false);
   const [targetPending, startTarget] = useTransition();
 
+  const word = card?.word;
+  const context = card?.sentence;
   useEffect(() => {
-    if (!card) return;
+    if (word === undefined) return;
     let cancelled = false;
     fetch("/api/ai/word", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ word: card.word, sentenceContext: card.sentence }),
+      body: JSON.stringify({ word, sentenceContext: context }),
     })
       .then((r) => r.json())
       .then((d: WordAnalysis) => !cancelled && setData(d))
@@ -315,12 +294,11 @@ function WordQuickLook({
     return () => {
       cancelled = true;
     };
-  }, [card?.word]);
+  }, [word, context]);
 
   if (!card) return null;
   const saved = savedWords.has(card.word.toLowerCase());
 
-  // desktop popover: anchored under the tapped word, clamped to the viewport
   const rect = card.rect;
   const POP_W = 420;
   const left = Math.min(Math.max(12, rect.left + rect.width / 2 - POP_W / 2), window.innerWidth - POP_W - 12);
@@ -481,23 +459,23 @@ function WordQuickLook({
   );
 }
 
-/* ── Chunk drawer with guess gate (NOTICE, for phrases) ──────────────────── */
 
 function ChunkGuessPanel({ chunk }: { chunk: RailTarget }) {
   const [guess, setGuess] = useState("");
   const [revealed, setRevealed] = useState(false);
   const [analysis, setAnalysis] = useState<SentenceAnalysis | null>(null);
 
+  const example = chunk.examples[0] ?? chunk.text;
   useEffect(() => {
     if (!revealed) return;
     fetch("/api/ai/sentence", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sentence: chunk.examples[0] ?? chunk.text }),
+      body: JSON.stringify({ sentence: example }),
     })
       .then((r) => r.json())
       .then((d) => !d.error && setAnalysis(d));
-  }, [revealed, chunk.text]);
+  }, [revealed, example]);
 
   return (
     <div className="space-y-5">
@@ -568,7 +546,7 @@ function SentencePanel({ sentence }: { sentence: { id: number; text: string } })
       .then((r) => r.json())
       .then((d) => (d.error ? setError(true) : setData(d)))
       .catch(() => setError(true));
-  }, [sentence.id]);
+  }, [sentence.id, sentence.text]);
 
   if (error) return <p className="text-sm text-ink-2">分析失败 —— 请重试。Analysis failed.</p>;
   if (!data) return <AnalysisSkeleton />;

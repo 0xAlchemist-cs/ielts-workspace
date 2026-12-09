@@ -11,9 +11,6 @@ export default async function LibraryPage() {
   const exam = cu.user.examProfile;
   const all = (await db.select().from(contents))
     .sort((a, b) => a.id - b.id)
-    // exam-profile corpus: only this goal's material is visible (V8);
-    // "archive" = unreadable residue; imported audio/video has no transcript
-    // by design — it's real listening material with a playable file
     .filter(
       (c) =>
         c.examProfile === exam &&

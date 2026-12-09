@@ -1,4 +1,3 @@
-/** Create / clean a temporary HTTP smoke user for curl checks. */
 import { eq, inArray, and } from "drizzle-orm";
 import { db } from "../src/db";
 import {

@@ -1,6 +1,3 @@
-/** Phase-29 perf bench for the V10 planner (validation artifact, manual run).
- *  Measures generateReviewQueue + buildDailyPlan at 10/100/1k/10k items on an
- *  isolated temp learner; self-cleaning.  Run: npx tsx scripts/perf-bench-v10.ts */
 import { eq } from "drizzle-orm";
 import { db } from "../src/db";
 import { chunks as chunksT, learningProfiles, retrievalItems, users } from "../src/db/schema";

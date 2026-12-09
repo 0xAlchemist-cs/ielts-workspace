@@ -6,8 +6,6 @@ import { getUserIdOrNull, getActiveExam } from "@/server/current-user";
 import { getProvider } from "@/lib/ai";
 import { badRequest, readJsonBody } from "@/lib/request";
 
-/** POST /api/cet/writing-feedback — AI Practice Feedback for CET
- * writing/translation (NEVER an official score; IELTS prompts never used). */
 
 export async function POST(req: Request) {
   const userId = await getUserIdOrNull();
@@ -33,7 +31,6 @@ export async function POST(req: Request) {
   }
 
   const provider = getProvider();
-  if (!provider.cetWritingFeedback) return badRequest("Provider cannot give CET feedback.");
 
   try {
     const feedback = await provider.cetWritingFeedback({

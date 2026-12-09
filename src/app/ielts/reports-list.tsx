@@ -6,9 +6,6 @@ import { requireUser } from "@/server/current-user";
 import { T } from "@/components/i18n";
 import { ArrowRight, FileText } from "lucide-react";
 
-/* ── External reading reports entry — the durable home for imported IELTSCB
- *    attempts. Without this the report page is reachable exactly once (at
- *    import time); now every import stays one click from the IELTS page. */
 
 export async function ExternalReportsCard() {
   const cu = await requireUser();

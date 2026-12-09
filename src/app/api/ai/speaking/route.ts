@@ -44,8 +44,6 @@ export async function POST(req: Request) {
     recentErrors: recent,
   });
 
-  // Auto-bank significant corrections (P1/P2) into the Error Bank — but never
-  // register/style rephrasing suggestions: they are preferences, not mistakes.
   for (const c of feedback.corrections) {
     if ((c.priority === "P1" || c.priority === "P2") && c.kind !== "register" && c.kind !== "style") {
       await addError(userId, {
@@ -66,7 +64,6 @@ export async function POST(req: Request) {
     .filter((c) => feedback.chunksUsed.some((u) => u.text === c.text && u.used))
     .map((c) => c.id);
 
-  // Real output use = activation + event ledger (speaking vs IELTS context)
   const isIelts = body?.ielts === true;
   const missionSpeaking = body?.missionSpeaking === true;
   const round = typeof body?.round === "number" ? body.round : 1;

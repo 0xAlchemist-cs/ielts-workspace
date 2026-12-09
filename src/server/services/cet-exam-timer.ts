@@ -2,12 +2,6 @@ import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { cetExamSessions } from "@/db/schema";
 
-/* ── V12.2.1 CET Exam-Mode section timer — server-clock truth ───────────────
- * The DB holds examStartTime / per-section start-end / timedOut / submittedAt;
- * the client renders a countdown derived from the server's remaining
- * milliseconds. Refresh, back/forward, remount, or tab-switch cannot reset or
- * add time — the server recomputes from immutable timestamps. Official
- * durations (min): CET-4 30/25/40/30 (125), CET-6 30/30/40/30 (130). */
 
 const SECTION_ORDER = ["writing", "listening", "reading", "translation"] as const;
 type Section = (typeof SECTION_ORDER)[number];
@@ -17,7 +11,6 @@ export const EXAM_SECTION_MINUTES: Record<"cet4" | "cet6", Record<Section, numbe
   cet6: { writing: 30, listening: 30, reading: 40, translation: 30 },
 };
 
-/** Test mode: seconds replace minutes so suites/E2E never wait real time. */
 export const TEST_SECTION_SECONDS: Record<"cet4" | "cet6", Record<Section, number>> = {
   cet4: { writing: 30, listening: 20, reading: 20, translation: 20 },
   cet6: { writing: 30, listening: 20, reading: 20, translation: 20 },
@@ -25,7 +18,6 @@ export const TEST_SECTION_SECONDS: Record<"cet4" | "cet6", Record<Section, numbe
 
 export interface ExamSectionState {
   section: Section;
-  /** ms remaining on the server clock (0 when exhausted) */
   remainingMs: number;
   /** true once the wall clock passed the end (client must lock+advance) */
   exhausted: boolean;
@@ -48,7 +40,6 @@ export async function startExamSession(
   exam: "cet4" | "cet6",
   testMode: boolean,
 ): Promise<ExamSessionState> {
-  // one live session per user — resume rather than restart (refresh-safe)
   const existing = await getLiveExamSession(userId, exam);
   if (existing) return existing;
   await db.insert(cetExamSessions).values({
@@ -107,7 +98,6 @@ export async function advanceSection(
       timedOut: timeouts,
     })
     .where(eq(cetExamSessions.id, sessionId));
-  // submitted sessions leave the "live" query — read the final row directly
   const [updated] = await db.select().from(cetExamSessions).where(eq(cetExamSessions.id, sessionId)).limit(1);
   return toState(updated);
 }

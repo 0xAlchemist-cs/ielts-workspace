@@ -5,10 +5,6 @@ import { importedResources } from "@/db/schema";
 import { getUserIdOrNull } from "@/server/current-user";
 import { readUpload } from "@/server/services/import-resource";
 
-/** GET /api/uploads/[id] — stream an imported media file for playback.
- * The id resolves through the DB to a uuid storage key; the key is
- * re-validated (uuid + vetted extension, fixed directory, basename-only),
- * so neither the id nor anything in the row can escape data/uploads. */
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

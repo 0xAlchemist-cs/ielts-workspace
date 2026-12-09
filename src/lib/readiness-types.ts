@@ -10,15 +10,8 @@ export interface SkillReadiness {
   why: { en: string; zh: string };
   evidenceCount: number;
   devExplanation: { evidence: string[]; state: string };
-  /** Graded samples that actually drew the band (evidenceCount may also
-   * include self-logged external sessions, which never do). */
   bandedSamples: number;
-  /** Mean band of those samples, or null when the skill has no usable graded
-   * sample. The number the goal plan and the charts draw — never parsed out
-   * of devExplanation, never a mock pseudo-band. */
   meanBand: number | null;
-  /** The kind of evidence that draws this band (what a missing band needs);
-   * null where the exam has no score model at all (CET). */
   source: EvidenceSource | null;
 }
 

@@ -1,13 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { T } from "@/components/i18n";
 
-/* ── CET Exam-Mode section timer — server-clock truth, client render ───────
- * remainingMs comes from the DB-backed session; this component only counts
- * DOWN locally between polls. Refresh/remount re-fetches the same clock —
- * time can never be reset or added. Warnings at 5 min and 1 min. */
 
 export interface ExamSessionState {
   sessionId: number;
@@ -37,7 +33,6 @@ export function SectionTimer({
   const firedRef = useRef(false);
   const exhaustedRef = useRef(false);
 
-  // resync when the server says the section changed
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- resync to server clock on section change
     setDisplay(serverRemaining);
@@ -90,26 +85,4 @@ export function SectionTimer({
       </div>
     </div>
   );
-}
-
-/** Countdown in test mode shows the same component — shorter times, same rules. */
-export function useSectionAdvance(
-  session: ExamSessionState | null,
-  advance: (timedOut: boolean) => Promise<void>,
-) {
-  const lockedRef = useRef(false);
-  const advanceIfExhausted = useCallback(() => {
-    if (!session || lockedRef.current) return;
-    const section = session.sections[session.currentSection];
-    if (section && (section.remainingMs ?? Infinity) <= 0) {
-      lockedRef.current = true;
-      void advance(true).finally(() => {
-        lockedRef.current = false;
-      });
-    }
-  }, [session, advance]);
-  useEffect(() => {
-    advanceIfExhausted();
-  }, [advanceIfExhausted]);
-  return { advanceIfExhausted };
 }

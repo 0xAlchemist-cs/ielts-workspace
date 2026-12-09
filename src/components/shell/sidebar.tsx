@@ -23,13 +23,6 @@ import { T } from "@/components/i18n";
 import { lockedRouteOwner } from "@/lib/exam-profiles";
 import type { LucideIcon } from "lucide-react";
 
-/* ── Sidebar — four places, then everything else folded away ────────────────
- * A learner needs to answer "where do I do things", not "how is the product
- * architected": TODAY / PRACTICE / LIBRARY / PROGRESS are the whole primary
- * nav. Capabilities (writing, mistakes, language tools) live behind one
- * collapsed "More" group; Settings stays in the footer. V14.2 retired the
- * internal full mock; V15 merges Memory into Progress, external into IELTS,
- * and removes the AI Lab showcase. */
 
 type Item = { href: string; en: string; zh: string; icon: LucideIcon };
 
@@ -49,11 +42,6 @@ const MORE: Item[] = [
   { href: "/chunks", en: "Language", zh: "语言库", icon: Layers },
 ];
 
-/* External study tools — reference/practice companions OUTSIDE the learning
- * loop. Plain <a> links (not client-side routes): they open in a new tab
- * with rel="noopener". Atlas runs locally (launch its .bat first); my-ielts
- * is a public study-material site (vocab/grammar/179 listening words/538
- * reading paraphrases). Neither is part of the workspace's evidence loop. */
 type ExternalItem = { href: string; en: string; zh: string; icon: LucideIcon; note?: { en: string; zh: string } };
 
 const EXTERNAL: ExternalItem[] = [
@@ -91,9 +79,6 @@ export function Sidebar({
   mobileClose?: () => void;
 }) {
   const pathname = usePathname();
-  // exam-locked engine routes (writing tasks, IELTS practice) have no CET
-  // counterpart — hiding beats faking. /cet is the reverse: a CET-only surface
-  // hidden under IELTS. Reading/Listening/Practice/Language stay exam-agnostic.
   const more = MORE.filter((m) => {
     if (m.href === "/cet") return examProfile === "cet4" || examProfile === "cet6";
     const owner = lockedRouteOwner(m.href);
@@ -106,8 +91,6 @@ export function Sidebar({
       active ? "nav-selected font-semibold text-ink" : "nav-hover text-ink-2 hover:text-ink"
     }`;
 
-  // longest-match wins: a longer route only lights its own entry, not a
-  // shorter prefix sibling
   const activeHref = [...PRIMARY, ...more]
     .filter((it) => isActive(pathname, it.href))
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
@@ -139,7 +122,6 @@ export function Sidebar({
       ? "app-sidebar h-full"
       : `app-sidebar sticky top-0 hidden self-stretch border-r border-line transition-[width] duration-200 motion-reduce:transition-none lg:block ${collapsed ? "w-[68px]" : "w-[240px]"}`}>
         <div className="flex h-full flex-col lg:h-screen lg:sticky lg:top-0">
-        {/* header — collapsed: one centred expand button; expanded: brand + collapse */}
         <div className="flex h-[56px] shrink-0 items-center px-3.5">
           {collapsed ? (
             <button
@@ -171,7 +153,6 @@ export function Sidebar({
           )}
         </div>
 
-        {/* nav — four primary destinations, then capabilities listed plainly */}
         <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-5">
           {PRIMARY.map((item) => renderItem(item, false))}
 
@@ -184,7 +165,6 @@ export function Sidebar({
             {more.map((item) => renderItem(item, true))}
           </div>
 
-          {/* external tools — outside the loop, always visually secondary */}
           <div className="mt-7">
             {collapsed ? (
               <div className="mx-auto mb-3 h-px w-6 bg-line" />
@@ -216,7 +196,6 @@ export function Sidebar({
           </div>
         </nav>
 
-        {/* footer — settings + user, breathing room */}
         <div className="shrink-0 p-3 pb-5">
           <Link
             href="/settings"

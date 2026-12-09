@@ -5,7 +5,6 @@ import { Zap } from "lucide-react";
 import { toggleLiteAction } from "@/app/actions";
 import { T } from "@/components/i18n";
 
-/** Toggle today's mission between the 3-step lite core and the full 7 steps. */
 export function LiteToggle({ lite }: { lite: boolean }) {
   const [pending, start] = useTransition();
   return (

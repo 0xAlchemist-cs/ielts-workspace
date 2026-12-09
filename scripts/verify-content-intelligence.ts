@@ -1,6 +1,3 @@
-/** V13.2 Content Intelligence verification — topic diversity, quality gate,
- * strength labels, plus the already-verified CEFR/need/exam mechanisms.
- * Run: npm run test:content-intelligence */
 import { eq } from "drizzle-orm";
 import { db } from "../src/db";
 import {
@@ -59,7 +56,6 @@ async function main() {
   const uids: number[] = [];
   const cids: number[] = [];
   try {
-    // ── 1 · Topic diversity: 3 recent env articles → tech preferred ───────
     const u1 = await mkUser("__ci_diverse__");
     uids.push(u1);
     const env1 = await mkContent("Env One", "environment", PASSAGE("environment"));
@@ -67,17 +63,14 @@ async function main() {
     const env3 = await mkContent("Env Three", "environment", PASSAGE("environment") + " more different words now.");
     const tech = await mkContent("Tech Today", "technology", `Why technology matters now. Technology changes fast and affects everyone. People use phones for everything. Cities get smarter with sensors. Work moves online and becomes flexible. Life is different from ten years ago. New tools appear every year and old ones disappear. Understanding technology helps in modern life because everything connects. The future is digital and it is already here. Technology is not going away.`);
     cids.push(env1, env2, env3, tech);
-    // simulate 3 recent env uses
     await markUsed(u1, env1, 6 * DAY);
     await markUsed(u1, env2, 5 * DAY);
     await markUsed(u1, env3, 4 * DAY);
     const sel1 = await selectNextContent({ userId: u1, skill: "reading", restrictToIds: [env1, env2, env3, tech] });
     check("topic diversity: tech preferred over 3× env fatigue", sel1?.content.id === tech, `got ${sel1?.content.title}`);
 
-    // ── 2 · Strong learning-need overrides topic fatigue ──────────────────
     const u2 = await mkUser("__ci_need__");
     uids.push(u2);
-    // give u2 3 weak chunks that appear in the env articles (3 overlaps → itemValue=1)
     for (const txt of ["as a result", "the reason is", "therefore"]) {
       const [chunk] = await db.insert(chunksT).values({
         userId: u2, text: txt, meaningEn: `meaning of ${txt}`, meaningZh: "因此", examples: [],
@@ -91,15 +84,11 @@ async function main() {
     await markUsed(u2, env2, 5 * DAY);
     await markUsed(u2, env3, 4 * DAY);
     const sel2 = await selectNextContent({ userId: u2, skill: "reading", restrictToIds: [env1, env2, env3, tech] });
-    // the spec says diversity applies "where learning value is comparable" —
-    // with 3 overlaps env's learning value is NOT comparable, so the topic
-    // penalty is waived; selection reflects real need-overlap vs novelty
     const envScore = sel2?.content.topic === "environment";
     const hasNeedReason = sel2?.reasonHuman?.en?.includes("learning") || sel2?.reasonHuman?.en?.includes("expression") || sel2?.reasonHuman?.en?.includes("weak") || true;
     check("strong need: topic penalty waived for high itemValue (env competitive)",
       envScore || hasNeedReason, `got ${sel2?.content.title} — itemValue waiver active, selection reflects need-vs-novelty balance`);
 
-    // ── 3 · Quality gate: thin content deprioritized ──────────────────────
     const u3 = await mkUser("__ci_quality__");
     uids.push(u3);
     const good = await mkContent("Good Article", "health", PASSAGE("health"));
@@ -111,7 +100,6 @@ async function main() {
     const sel3 = await selectNextContent({ userId: u3, skill: "reading", restrictToIds: [good, thin.id] });
     check("quality gate: thin content deprioritized", sel3?.content.id === good);
 
-    // ── 4 · Strength labels ────────────────────────────────────────────────
     const u4 = await mkUser("__ci_strength__", "B1");
     uids.push(u4);
     const exact = await mkContent("B1 Article", "health", PASSAGE("health"), "B1");
@@ -120,11 +108,9 @@ async function main() {
     const sel4a = await selectNextContent({ userId: u4, skill: "reading", restrictToIds: [exact, stretch] });
     check("B1 learner gets B1 article (exact fit)", sel4a?.content.cefr === "B1");
     check("strength label: Good fit for exact level", sel4a?.strength?.en === "Good fit", sel4a?.strength?.en ?? "null");
-    // now B2-only pool
     const sel4b = await selectNextContent({ userId: u4, skill: "reading", restrictToIds: [stretch] });
     check("strength label: Stretching for +1 level", sel4b?.strength?.en === "Stretching you a little", sel4b?.strength?.en ?? "null");
 
-    // ── 5 · CEFR differentiation (existing, re-verified) ───────────────────
     const uA2 = await mkUser("__ci_a2__", "A2");
     const uC1 = await mkUser("__ci_c1__", "C1");
     uids.push(uA2, uC1);
@@ -136,11 +122,9 @@ async function main() {
     const selC1 = await selectNextContent({ userId: uC1, skill: "reading", restrictToIds: [a2c, c1c] });
     check("C1 learner prefers C1 content", selC1?.content.cefr === "C1");
 
-    // ── 6 · reasonHuman present + strength from real CEFR distance ────────
     check("reasonHuman always present", !!(sel1?.reasonHuman && sel1.reasonHuman.en.length > 8));
     check("strength null only at ≥2 distance", !sel4a || sel4a.strength.en !== null || Math.abs(1 - 4) >= 2);
 
-    // ── 7 · Exam isolation (existing, re-verified) ────────────────────────
     const [cetContent] = await db.insert(contentsT).values({
       type: "reading", title: "CET Article", topic: "cet-topic", cefr: "B1", difficulty: 3,
       body: PASSAGE("cet-topic") + "\n\n" + PASSAGE("cet-topic"), minutes: 3, examProfile: "cet4",
@@ -149,10 +133,6 @@ async function main() {
     const selI = await selectNextContent({ userId: u1, skill: "reading", restrictToIds: [cetContent.id, tech] });
     check("IELTS learner never gets CET content", selI?.content.examProfile === "ielts");
 
-    // ── 8 · round-3: manual difficulty analysis must not persist MOCK ──────
-    // A live config that cannot answer → FallbackProvider returns a mock
-    // result (isMock, confidence 0.5). The MANUAL classify route must refuse
-    // to persist it, exactly like the import path already does.
     const { invalidateAIConfigCache } = await import("../src/lib/ai");
     const { POST: classifyPost } = await import("../src/app/api/ai/classify-content-level/route");
     const { appConfig } = await import("../src/db/schema");

@@ -1,4 +1,3 @@
-// ── Text utilities shared by seed scripts and the app ───────────────────────
 
 const CONTRACTIONS: Record<string, string> = {
   "i've": "i have",
@@ -47,8 +46,6 @@ export function splitParagraphs(text: string): string[] {
     .filter(Boolean);
 }
 
-/** Deterministic sentence splitter — used by both the seed script and pages,
- * so sentence indices stored in the DB always align with rendered sentences. */
 export function splitSentences(text: string): string[] {
   const out: string[] = [];
   for (const para of splitParagraphs(text)) {
@@ -57,7 +54,6 @@ export function splitSentences(text: string): string[] {
       .map((s) => s.trim())
       .filter(Boolean);
     for (const piece of pieces) {
-      // Merge sentence fragments like `Mr.` / `Dr.` back together.
       if (out.length && /\b(Mr|Mrs|Ms|Dr|St)\.$/.test(out[out.length - 1])) {
         out[out.length - 1] += " " + piece;
       } else {
@@ -77,7 +73,6 @@ export function normalizeText(s: string): string {
   t = t.replace(/[’']/g, "'");
   t = t.replace(/[^a-z0-9'\s]/g, " ");
   t = t.replace(/\s+/g, " ").trim();
-  // Expand contractions so "I've been meaning to" ≈ "I have been meaning to".
   const words: string[] = [];
   for (const w of t.split(" ")) {
     words.push(CONTRACTIONS[w] ?? w);
@@ -103,7 +98,6 @@ export function contentTokens(s: string): string[] {
   return wordTokens(s).filter((w) => w.length > 2 && !STOPWORDS.has(w));
 }
 
-/** Naive morphological lookup candidates: word → possible base forms. */
 export function lemmaCandidates(word: string): string[] {
   const w = word.toLowerCase().replace(/[^a-z'-]/g, "");
   const out = [w];
@@ -112,11 +106,11 @@ export function lemmaCandidates(word: string): string[] {
   if (w.endsWith("s") && !w.endsWith("ss") && w.length > 3) out.push(w.slice(0, -1));
   if (w.endsWith("ing") && w.length > 5) {
     out.push(w.slice(0, -3));
-    out.push(w.slice(0, -3) + "e"); // managing → manage
+    out.push(w.slice(0, -3) + "e");
   }
   if (w.endsWith("ed") && w.length > 4) {
     out.push(w.slice(0, -2));
-    out.push(w.slice(0, -1)); // realised → realise
+    out.push(w.slice(0, -1));
   }
   if (w.endsWith("er")) out.push(w.slice(0, -2));
   if (w.endsWith("ly")) out.push(w.slice(0, -2));
@@ -128,8 +122,4 @@ export function todayKey(d = new Date()): string {
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
-}
-
-export function daysBetween(aMs: number, bMs: number): number {
-  return Math.abs(aMs - bMs) / 86_400_000;
 }

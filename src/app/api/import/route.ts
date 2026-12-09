@@ -2,11 +2,8 @@ import { NextResponse } from "next/server";
 import { getUserIdOrNull } from "@/server/current-user";
 import { importFile } from "@/server/services/import-resource";
 
-/** POST /api/import — multipart file upload (single "file" field, optional
- * "durationMs" measured client-side for media). Local-first: extraction,
- * analysis and dedupe all happen in-process. */
 
-const MAX_BODY = 410 * 1024 * 1024; // covers the 400 MB video cap + overhead
+const MAX_BODY = 410 * 1024 * 1024;
 
 export async function POST(req: Request) {
   const userId = await getUserIdOrNull();

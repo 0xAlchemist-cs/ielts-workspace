@@ -21,9 +21,6 @@ export async function POST(req: Request) {
     );
   }
 
-  // Grounding: which corpus chunks appear in this sentence?
-  // The table holds both corpus seeds and the user's saved copies of the same
-  // text — dedupe by text or one chunk renders twice (and starves the 4 slots).
   const all = await db.select().from(chunksT);
   const seenText = new Set<string>();
   const matched: MatchedChunkHint[] = [];
@@ -43,7 +40,6 @@ export async function POST(req: Request) {
   const result = await getProvider().sentence({ sentence, matchedChunks: matched });
   await recordEvent(userId, "understood");
 
-  // Cache the analysis on the sentence row when it belongs to the corpus.
   const sentenceId = typeof body?.sentenceId === "number" ? body.sentenceId : 0;
   if (sentenceId) {
     await db

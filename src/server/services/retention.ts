@@ -15,14 +15,7 @@ import { asLearner, type LearnerRef } from "@/server/services/learner";
 
 const DAY = 86_400_000;
 
-/* ── Review & Retention Engine ─────────────────────────────────────────────
- * The long-term memory layer. Computes retention independently from strength,
- * schedules retention checks at increasing intervals, detects forgetting,
- * and generates the daily review queue with anti-pattern-matching. */
 
-/** ── Retention Score computation ──────────────────────────────────────────
- * Retention ≠ Strength. Strength = current ability; Retention = how well
- * the item survives time without practice. */
 export function computeRetention(input: {
   lastSuccessAt: number | null;
   totalAttempts: number;
@@ -35,52 +28,42 @@ export function computeRetention(input: {
 
   if (totalAttempts === 0) return 0;
 
-  // 1. Historical success rate (0-40 pts)
   const successRate = totalSuccesses / totalAttempts;
   const histScore = successRate * 40;
 
-  // 2. Time decay since last success (0-25 pts, decays over 30 days)
   let timeScore = 0;
   if (lastSuccessAt) {
     const daysSince = (Date.now() - lastSuccessAt) / DAY;
     timeScore = Math.max(0, 25 - (daysSince / 30) * 25);
   }
 
-  // 3. Cross-context success (0-20 pts, 5 per cross-module retrieval)
   const contextScore = Math.min(20, crossContextSuccess * 5);
 
-  // 4. Delayed recall (0-15 pts, 5 per ≥7-day gap success)
   const delayedScore = Math.min(15, delayedRecallSuccess * 5);
 
   let score = Math.round(histScore + timeScore + contextScore + delayedScore);
 
-  // 5. Forgetting penalty
   if (forgettingDetected) score = Math.round(score * 0.5);
 
   return Math.max(0, Math.min(100, score));
 }
 
-/** ── Retention check scheduling ───────────────────────────────────────────
- * Items at retention state get checked at 7 → 30 → 90 day intervals. */
 export function nextRetentionCheckDue(item: {
   learningState: ItemLearningState | null;
   lastRetentionCheckAt: number | null;
   retentionCheckInterval: number;
 }): number | null {
   if (!item.learningState?.state || item.learningState.state !== "retention") return null;
-  if (!item.lastRetentionCheckAt) return Date.now(); // never checked → due now
+  if (!item.lastRetentionCheckAt) return Date.now();
   return item.lastRetentionCheckAt + item.retentionCheckInterval * DAY;
 }
 
-/** Determine retention check interval escalation: 7 → 30 → 90. */
 export function nextCheckInterval(current: number): number {
   if (current < 10) return 30;
   if (current < 35) return 90;
-  return 90; // cap at 90
+  return 90;
 }
 
-/** ── Forgetting detection ─────────────────────────────────────────────────
- * Was previously successful, hasn't been used recently, now failed. */
 export function detectForgetting(item: {
   successCount: number;
   failCount: number;
@@ -91,19 +74,14 @@ export function detectForgetting(item: {
   if (item.lastQuality === 0) {
     const ls = item.learningState;
     if (!ls) return true;
-    // If the item was at retrieval/usage/transfer/retention and now fails → forgetting
     return ["retrieval", "usage", "transfer", "retention"].includes(ls.state);
   }
   return false;
 }
 
-/** ── Review Queue generation with priority scoring ─────────────────────── */
 export interface ReviewQueueEntry {
   retrievalItemId: number;
   itemType: string;
-  /** the source entity row id (chunks/vocabularies/errors .id) — lets
-   *  consumers (e.g. deep-study targets) map a queue entry to its entity
-   *  without a second lookup path (step-03) */
   itemId: number;
   mode: ReviewMode;
   prompt: string;
@@ -113,14 +91,10 @@ export interface ReviewQueueEntry {
   clozePrompt?: string;
   clozeAudio?: string;
   teach?: { pattern?: string; meaningZh?: string; examples?: string[]; explanation?: string };
-  /** V15.1: for error items — the underlying errors.id (deep link to /practice) */
   sourceId?: number;
-  /** priority metadata */
-  priority: number; // 0-100, higher = more urgent
+  priority: number;
   category: "overdue" | "weak_retrieval" | "recurring_error" | "retention_check" | "new_item" | "at_risk";
   reasonDetail: string;
-  /** V15.2: every signal that made this item review-worthy — ONE item, MANY
-   *  reasons; the primary category above stays for display compatibility. */
   reasons: string[];
 }
 
@@ -128,7 +102,7 @@ interface PriorityInput {
   overdueDays: number;
   failRate: number;
   retentionScore: number;
-  importance: number; // IELTS relevance 1-5
+  importance: number;
   crossModule: boolean;
   forgettingDetected: boolean;
 }
@@ -136,45 +110,36 @@ interface PriorityInput {
 export function computeReviewPriority(input: PriorityInput): number {
   let score = 0;
 
-  // Overdue urgency (0-35)
   score += Math.min(35, input.overdueDays * 7);
 
-  // Failure risk (0-25)
   score += Math.min(25, input.failRate * 50);
 
-  // Low retention = high risk (0-20, inverse)
   score += Math.max(0, 20 - (input.retentionScore / 100) * 20);
 
-  // IELTS importance (0-10)
   score += input.importance * 2;
 
-  // Cross-module items are more valuable to review (0-5)
   if (input.crossModule) score += 5;
 
-  // Forgetting detected → urgent (0-5)
   if (input.forgettingDetected) score += 5;
 
   return Math.max(0, Math.min(100, Math.round(score)));
 }
 
-/** ── Anti-Pattern Matching: rotate formats for repeated items ───────────── */
 const FORMAT_ROTATION: Record<string, ReviewMode[]> = {
   chunk: ["production", "cloze", "context_transfer", "audio_retrieval", "production", "cloze"],
   vocab: ["recognition", "cued_recall", "production", "cued_recall", "production"],
   grammar: ["cued_recall", "production", "cloze", "production"],
   sentence_pattern: ["cued_recall", "production", "cloze", "context_transfer"],
   spoken_pattern: ["cued_recall", "production", "audio_retrieval", "context_transfer"],
-  error: ["production", "production", "cloze"], // errors always need production
+  error: ["production", "production", "cloze"],
 };
 
 export function antiPatternMode(itemType: string, attemptCount: number, baseMode: ReviewMode): ReviewMode {
   const rotation = FORMAT_ROTATION[itemType] ?? FORMAT_ROTATION.chunk;
   const mode = rotation[attemptCount % rotation.length];
-  // For retention state, allow the full rotation
   return mode ?? baseMode;
 }
 
-/** ── Generate the full review queue ─────────────────────────────────────── */
 export async function generateReviewQueue(
   ref: LearnerRef,
   limit: number,
@@ -186,18 +151,11 @@ export async function generateReviewQueue(
 
   const items = await L.items();
 
-  // Revenge practice (the error bank's link, "practice these N mistakes") is
-  // for OPEN mistakes only. A resolved error still returns on its SM-2
-  // schedule in the general queue — a wrong answer there reopens it — but it
-  // is not what the learner clicked for.
   const resolvedErrorIds = new Set<number>();
   if (filter === "errors") {
     for (const e of await L.errors()) if (e.status === "resolved") resolvedErrorIds.add(e.id);
   }
 
-  // V15.2: wrong→practice failures in the last 3 days tag their error items
-  // with a wrong_practice reason — a SOURCE, never a second queue (SM-2 already
-  // rescheduled the item itself on failure)
   const recentWrongPractice = new Set(
     (await db
       .select({ errorId: wrongPracticeLog.errorId })
@@ -210,14 +168,10 @@ export async function generateReviewQueue(
       .map((r) => r.errorId),
   );
 
-  // Categorize each item
   const entries: { item: typeof items[0]; priority: number; category: ReviewQueueEntry["category"]; reasonDetail: string; mode: ReviewMode; reasons: string[] }[] = [];
 
   for (const item of items) {
     const ls = item.learningState;
-    // nextRetentionCheckDue returns a TIMESTAMP (possibly far in the future),
-    // never a boolean — a raw truthiness check would treat every retention
-    // item as due. Compare against now, exactly like getReviewBalance.
     const retentionDueAt = nextRetentionCheckDue(item);
     const retentionDue = retentionDueAt !== null && retentionDueAt <= now;
     const isOverdue = item.dueAt <= now;
@@ -231,15 +185,12 @@ export async function generateReviewQueue(
     if (!isOverdue && !isAlmostDue && !retentionDue && filter !== "all") continue;
     if (!isOverdue && !isAlmostDue && !retentionDue && item.successCount + item.failCount > 0) continue;
 
-    // Category
     let category: ReviewQueueEntry["category"] = "new_item";
     let reasonDetail = "";
 
     if (filter === "retention" && !retentionDue) continue;
     if (filter === "errors" && (item.itemType !== "error" || resolvedErrorIds.has(item.itemId))) continue;
 
-    // V15.2: collect EVERY signal — one item, many reasons. The first match
-    // below stays the primary category for display compatibility.
     const reasons: string[] = [];
     if (isOverdue && overdueDays >= 1) reasons.push("overdue");
     if (isAlmostDue && !isOverdue) reasons.push("almost_due");
@@ -269,18 +220,16 @@ export async function generateReviewQueue(
       reasonDetail = "Due within 24 hours.";
     }
 
-    // Compute priority
     const crossModule = (ls?.contexts?.length ?? 0) >= 2;
     const priority = computeReviewPriority({
       overdueDays,
       failRate,
       retentionScore: item.retentionScore,
-      importance: 3, // default; could be per-item IELTS relevance
+      importance: 3,
       crossModule,
       forgettingDetected: forgetting,
     });
 
-    // Determine mode via anti-pattern matching
     const format = decideFormat(item.itemType as "chunk", ls ?? {
       state: "exposure", achievedAt: {}, contexts: [],
       productionHits: 0, productionMisses: 0, contextualHits: 0, contextualMisses: 0,
@@ -292,16 +241,9 @@ export async function generateReviewQueue(
     entries.push({ item, priority, category, reasonDetail, mode, reasons });
   }
 
-  // Sort by priority (descending); ties keep the earliest-due-first item
-  // order — spelled out, so no index can reshuffle a decision
   entries.sort((a, b) => b.priority - a.priority || a.item.dueAt - b.item.dueAt || a.item.id - b.item.id);
-  // buildEntry drops items whose source row was deleted (historical orphans
-  // can dominate the top of the priority order) — over-fetch and fill so the
-  // learner always gets their real quota of reviews (V10 P25)
   const top = entries.slice(0, limit * 3);
 
-  // One read per source table. The old per-entry lookup cost up to three
-  // queries per item — a 12-item queue ran 30+ statements for entities alone.
   const idsOf = (type: RetrievalItem["itemType"]) =>
     [...new Set(top.filter((e) => e.item.itemType === type).map((e) => e.item.itemId))];
   const [chunkRows, vocabRows, errorRows] = await Promise.all([
@@ -313,8 +255,6 @@ export async function generateReviewQueue(
   const vocabById = new Map(vocabRows.map((v) => [v.id, v]));
   const errorById = new Map(errorRows.map((e) => [e.id, e]));
 
-  // recognition-mode distractors: one random draw per queue (two small
-  // queries) instead of up to two per vocab item
   let pools: Promise<{ mine: string[]; corpus: string[] }> | null = null;
   const distractorPools = () => (pools ??= (async () => {
     const mine = (await db.select({ h: vocabularies.headword }).from(vocabularies)
@@ -324,15 +264,12 @@ export async function generateReviewQueue(
     return { mine, corpus };
   })());
 
-  // Build queue entries with prompts
   const queue: ReviewQueueEntry[] = [];
   for (const e of top) {
     if (queue.length >= limit) break;
     let distractors: string[] = [];
     const vocab = vocabById.get(e.item.itemId);
     if (vocab && e.mode === "recognition" && e.item.successCount + e.item.failCount < 2) {
-      // own-learner words first, corpus fill second — the learner's own
-      // vocabulary makes the harder, more useful distractors
       const p = await distractorPools();
       const mine = p.mine.filter((h) => h !== vocab.headword).slice(0, 3);
       distractors = mine.length >= 3 ? mine
@@ -351,7 +288,6 @@ export async function generateReviewQueue(
   return queue;
 }
 
-/** `load` in batches, so a long id list never exceeds SQLite's bound-parameter limit. */
 async function rowsById<T>(load: (ids: number[]) => Promise<T[]>, ids: number[]): Promise<T[]> {
   const out: T[] = [];
   for (let i = 0; i < ids.length; i += 500) out.push(...(await load(ids.slice(i, i + 500))));
@@ -362,7 +298,6 @@ interface EntrySource {
   chunk?: Chunk;
   vocab?: Vocabulary;
   error?: ErrorRow;
-  /** candidate wrong answers for a recognition card, own words first */
   distractors: string[];
 }
 
@@ -426,10 +361,7 @@ function buildEntry(
   const e = src.error;
   if (item.itemType === "error") {
     if (!e) return null;
-    // V16 hardening (beta pilot P1/P2): a stored wrong→correct pair with NO
     // shared anchor word is a legacy corrupt row — serving it asks the learner
-    // to "fix decoration into essential infrastructure". Skip such items
-    // instead of quizzing nonsense; the row itself is left untouched.
     if (!errorPairCoherent(e.wrongForm, e.correctForm)) return null;
     return {
       retrievalItemId: item.id, itemType: "error", itemId: e.id, mode: "production",
@@ -437,7 +369,6 @@ function buildEntry(
       expected: e.correctForm,
       display: { title: `${e.wrongForm} ✗ → ?`, meaningEn: e.explanation },
       teach: { explanation: e.explanation },
-      /** V15.1: the underlying error id — powers the [重新练习] deep link */
       sourceId: item.itemId,
       priority, category, reasonDetail, reasons,
     };
@@ -461,7 +392,7 @@ function errorPairCoherent(wrongForm: string | null, correctForm: string | null)
   const w = words(wrongForm);
   const c = words(correctForm);
   if (w.length === 0 || c.length === 0) return false;
-  if (w.length === 1 && c.length === 1) return true; // synonym swap
+  if (w.length === 1 && c.length === 1) return true;
   const cs = new Set(c);
   return w.some((t) => cs.has(t));
 }
@@ -605,9 +536,8 @@ export function writeRetentionReview(
   };
 }
 
-/** ── Review Balance: new learning vs review ratio ───────────────────────── */
 export async function getReviewBalance(ref: LearnerRef): Promise<{
-  reviewRatio: number; // 0-1, how much of today's mission should be review
+  reviewRatio: number;
   overdueCount: number;
   atRiskCount: number;
   retentionDueCount: number;
@@ -633,9 +563,6 @@ export async function getReviewBalance(ref: LearnerRef): Promise<{
 
   const totalUrgent = overdue + atRisk + retentionDue;
 
-  // Dynamic balance: default 60/40 review/new
-  // If few urgent items → shift toward new learning (40/60)
-  // If many urgent items → shift toward review (80/20)
   let reviewRatio = 0.6;
   if (totalUrgent === 0) reviewRatio = 0.3;
   else if (totalUrgent <= 3) reviewRatio = 0.45;

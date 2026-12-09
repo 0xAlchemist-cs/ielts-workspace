@@ -20,15 +20,13 @@ import type {
 import { IELTSCB_PARSER_VERSION } from "./types";
 import type { IeltscbReportParams } from "./url";
 
-/* ── HTML cleaning: keep semantic text, extract <sentence> evidence markers ── */
 
 interface SentenceMarker {
-  tag: string | null; // "Q1"
-  questionId: string | null; // "676" — site analysis id space
+  tag: string | null;
+  questionId: string | null;
   text: string;
 }
 
-/** Strip display markup to plain text (nbsp normalized). */
 export function htmlToText(html: string): string {
   return html
     .replace(/<sentence\b[^>]*>/gi, "")
@@ -47,7 +45,6 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
-/** Pull <sentence data-tag data-question> markers out of a paragraph's HTML. */
 function extractSentenceMarkers(html: string): { markers: SentenceMarker[]; text: string } {
   const markers: SentenceMarker[] = [];
   for (const m of html.matchAll(/<sentence\b([^>]*)>([\s\S]*?)<\/sentence>/gi)) {
@@ -59,7 +56,6 @@ function extractSentenceMarkers(html: string): { markers: SentenceMarker[]; text
   return { markers, text: htmlToText(html) };
 }
 
-/** <space data-sid data-number> slots inside input-group stems. */
 interface SpaceSlot {
   sid: string;
   number: number;
@@ -74,10 +70,7 @@ function extractSpaceSlots(html: string): SpaceSlot[] {
   return slots;
 }
 
-/* ── answer normalization ─────────────────────────────────────────────────── */
 
-/** Split fill-in variant strings. The site mixes "/" and "|" separators with
- *  curly quotes; keep variants verbatim (no invention), dedupe normalized. */
 export function splitAnswerVariants(raw: string): string[] {
   const parts = raw
     .split(/[\/|]/)
@@ -95,8 +88,6 @@ export function splitAnswerVariants(raw: string): string[] {
   return out;
 }
 
-/** tolerant compare — mirrors the IELTS engine's norm() so local re-grading
- *  and the site's isright can be cross-checked (GRADING_MISMATCH warning). */
 export function tolerantEqual(a: string, b: string): boolean {
   const norm = (s: string) =>
     s
@@ -108,8 +99,6 @@ export function tolerantEqual(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-/** Dedupe a variant list by tolerant key (list answers "/" and card answers
- *  "|" carry the same variants — merged sources produce cosmetic doubles). */
 export function dedupeVariants(variants: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -123,20 +112,16 @@ export function dedupeVariants(variants: string[]): string[] {
   return out;
 }
 
-/** Leading option letter ("B.  Egyptians" → "B"); null when none. */
 function leadingLetter(s: string): string | null {
   const m = s.trim().match(/^([A-Za-z])(?=[\s.,：:]|$)/);
   return m ? m[1].toUpperCase() : null;
 }
 
-/** Compare a question-list answer against an answer-card correct answer:
- *  equal if letters match (both carry one) or texts match tolerantly. */
 function answersAgree(listAnswer: string, cardAnswer: string): boolean {
   const la = leadingLetter(listAnswer);
   const ca = leadingLetter(cardAnswer);
   if (la && ca) return la === ca;
   if (la || ca) {
-    // one has a letter, the other doesn't — compare the letter against text start
     const letter = la ?? ca;
     const other = la ? cardAnswer : listAnswer;
     return leadingLetter(other) === letter || tolerantEqual(listAnswer, cardAnswer);
@@ -145,7 +130,6 @@ function answersAgree(listAnswer: string, cardAnswer: string): boolean {
   return variants.some((v) => tolerantEqual(v, listAnswer)) || tolerantEqual(listAnswer, cardAnswer);
 }
 
-/* ── question-type detection (guide keywords first, site ids second) ─────── */
 
 const TYPE_BY_REAL_TYPE: Record<string, CanonicalQuestionType> = {
   "7": "matching_information",
@@ -175,7 +159,6 @@ export function detectQuestionType(
   return "unknown";
 }
 
-/* ── V14.1 §3: deterministic error-type derivation (data in → label out) ─── */
 
 export function deriveErrorType(q: {
   userAnswer: string | null;
@@ -193,7 +176,6 @@ export function deriveErrorType(q: {
   return { en: "Question strategy", zh: "题型策略" };
 }
 
-/** Absolutize the site's group image reference (empty/null → honest null). */
 function groupImageUrl(img: string | null | undefined): { url: string | null; type: string | null } {
   const raw = (img ?? "").trim();
   if (!raw) return { url: null, type: null };
@@ -201,18 +183,15 @@ function groupImageUrl(img: string | null | undefined): { url: string | null; ty
     try {
       const u = new URL(raw);
       if (u.hostname === "www.ieltscb.com" || u.hostname === "ieltscb.com") return { url: raw, type: null };
-      // off-site hotlink: keep verbatim, flagged by type
       return { url: raw, type: "external" };
     } catch {
       return { url: null, type: null };
     }
   }
-  // relative path → absolutize against the site origin
   const abs = `https://www.ieltscb.com/${raw.replace(/^\/+/, "")}`;
   return { url: abs, type: "relative" };
 }
 
-/* ── main adapter ─────────────────────────────────────────────────────────── */
 
 export function adaptIeltscbReport(
   raw: IeltscbReportData,
@@ -221,7 +200,6 @@ export function adaptIeltscbReport(
 ): { test: CanonicalReadingTest; warnings: IeltscbWarning[] } {
   const warnings: IeltscbWarning[] = [];
 
-  /* passage ─────────────────────────────────────────────────────────────── */
   const contentRows = raw.content?.list ?? [];
   const paragraphs = contentRows.map((row) => {
     const html = row.en ?? "";
@@ -244,7 +222,6 @@ export function adaptIeltscbReport(
   };
   if (!bodyParas.length) warnings.push({ code: "MISSING_PASSAGE" });
 
-  /* evidence map: question tag (Q1) → paragraphs' sentence markers ──────── */
   const evidenceByTag = new Map<string, CanonicalEvidence[]>();
   for (const p of bodyParas) {
     for (const m of p.markers) {
@@ -257,7 +234,6 @@ export function adaptIeltscbReport(
     }
   }
 
-  /* synonyms ────────────────────────────────────────────────────────────── */
   const synonyms: CanonicalSynonym[] = (raw.synonym?.list ?? [])
     .filter((r) => (r.question_word ?? "").trim() && (r.primeval ?? "").trim())
     .map((r) => ({
@@ -273,7 +249,6 @@ export function adaptIeltscbReport(
     synonymsByNumber.set(s.questionNumber, arr);
   }
 
-  /* official explanations (top-level list covers every question) ────────── */
   const explanationByNumber = new Map<number, CanonicalExplanation>();
   for (const row of raw.analysis?.list ?? []) {
     const num = Number(row.sort);
@@ -290,7 +265,6 @@ export function adaptIeltscbReport(
     });
   }
 
-  /* answer card: user answers + official grading, joined by `sort` ──────── */
   interface CardRow {
     userAnswer: string;
     isCorrect: boolean;
@@ -313,7 +287,6 @@ export function adaptIeltscbReport(
     });
   }
 
-  /* question groups ─────────────────────────────────────────────────────── */
   const groups: CanonicalQuestionGroup[] = [];
   const flat: CanonicalQuestion[] = [];
 
@@ -326,7 +299,6 @@ export function adaptIeltscbReport(
     const questions: CanonicalQuestion[] = [];
 
     if ((g.list ?? []).length > 0) {
-      // select-style groups carry concrete questions
       for (const q of g.list ?? []) {
         const num = Number(q.number);
         if (!Number.isInteger(num)) continue;
@@ -361,8 +333,6 @@ export function adaptIeltscbReport(
         });
       }
     } else {
-      // input-style groups: questions live as <space data-sid data-number> slots;
-      // answers by sid; stems = group guide (labels often sit in a diagram image)
       const slots = extractSpaceSlots(g.question ?? "");
       const answersBySid = new Map((g.answer ?? []).map((a) => [a.sid ?? "", a.answer ?? ""]));
       for (const slot of slots) {
@@ -418,7 +388,6 @@ export function adaptIeltscbReport(
   for (const q of flat) {
     if (q.isCorrect == null) warnings.push({ code: "MISSING_ANSWERS", questionNumber: q.number });
     if (!q.explanation) warnings.push({ code: "MISSING_EXPLANATION", questionNumber: q.number });
-    // cross-check official grading against our tolerant re-grade
     const ua = q.userAnswer;
     if (q.isCorrect != null && ua != null) {
       const locallyRight =
@@ -429,7 +398,6 @@ export function adaptIeltscbReport(
     }
   }
 
-  /* core words / guide / summary ────────────────────────────────────────── */
   const coreWords: CanonicalCoreWord[] = (raw.core_words?.list ?? [])
     .filter((r) => (r.text ?? "").trim())
     .map((r) => ({ text: (r.text ?? "").trim(), note: (r.note ?? "").trim() || null }));
@@ -447,8 +415,6 @@ export function adaptIeltscbReport(
     title: raw.content_title?.trim() || raw.bread_crumbs?.trim() || "IELTSCB Reading",
     breadcrumb: raw.crumbs_text?.trim() ?? raw.bread_crumbs?.trim() ?? null,
     passage,
-    // V14.1 §7: the test-level passages array (single-passage reports today;
-    // a future full-test import fills 2-3 without touching consumers)
     passages: [passage],
     questionGroups: groups,
     questions: flat,
@@ -466,13 +432,9 @@ export function adaptIeltscbReport(
   return { test, warnings };
 }
 
-/** V14.1 §4: passage split into sentences with the question tags each
- *  sentence is evidence for — powers scroll-to-paragraph + highlight on the
- *  report page. Deterministic: tags come from the site's own
- *  <sentence data-tag> markers (re-parsed from rawHtml), never inferred. */
 export interface PassageSentence {
   text: string;
-  tags: string[]; // "Q1" style, as the source marks them
+  tags: string[];
 }
 export interface PassageDisplayParagraph {
   label: string | null;
@@ -483,11 +445,7 @@ export function buildPassageDisplay(test: CanonicalReadingTest): PassageDisplayP
   return test.passages.flatMap((p) =>
     p.paragraphs.map((para) => {
       const { markers } = extractSentenceMarkers(para.rawHtml);
-      // drop the leading "A." label prefix so it doesn't become its own
-      // sentence after the split
       const body = para.label ? para.text.replace(new RegExp(`^${para.label}\\.\\s*`), "") : para.text;
-      // split the clean paragraph text into sentences; a sentence is tagged
-      // when a source marker's text is contained in it
       const parts = body
         .split(/(?<=[.!?])\s+/)
         .map((s) => s.trim())
@@ -496,14 +454,12 @@ export function buildPassageDisplay(test: CanonicalReadingTest): PassageDisplayP
         text,
         tags: markers.filter((m) => m.tag && text.includes(m.text.slice(0, Math.min(40, m.text.length)))).map((m) => m.tag as string),
       }));
-      // paragraphs whose text didn't split still render as one sentence
       if (!sentences.length && para.text) sentences.push({ text: para.text, tags: [] });
       return { label: para.label, sentences };
     }),
   );
 }
 
-/* ── V14.1 §2: per-stage diagnostics from the canonical result ──────────── */
 
 export function buildImportDiagnostics(
   test: CanonicalReadingTest,

@@ -2,18 +2,10 @@ import { mockProvider } from "../src/lib/ai";
 import { gradeChunkUsage } from "../src/lib/grading";
 import type { RewriteTask } from "../src/lib/types";
 
-/* Verifies the Error-Bank gate (mirrors src/app/api/ai/writing/route.ts):
- * (1) a rewrite task only banks when its `original` is a real quote from the
- * essay — filters mock template rows (statistics / unused-expression notices)
- * and hallucinated live quotes alike; (2) since the kind classification landed,
- * only kind="error" (or legacy kindless) rows bank — register/style/ambiguity
- * feedback is a preference, not a mistake.
- * Run: npx tsx scripts/verify-writing-gate.ts */
 
 const ESSAY =
   "In the modern world, technology have changed everything. I very like my phone because it are useful and convenient for everyone who wants to study English well.";
 
-/** the route's combined gate: real quote AND genuinely-wrong kind */
 function wouldBank(task: Pick<RewriteTask, "original" | "kind">, text: string) {
   if (!task.original || !text.includes(task.original)) return false;
   if (task.kind && task.kind !== "error") return false;
@@ -30,7 +22,6 @@ async function main() {
   console.log("would bank (real quotes):", banked.map((t) => t.original));
   console.log("filtered out (non-quotes):", filtered.map((t) => t.original));
 
-  // synthetic kind-classification probes (quoted originals, different kinds)
   const mk = (kind: RewriteTask["kind"], original: string): RewriteTask => ({
     id: 0, original, problem: "grammar", fix: "x", explanation: "x", hint: "x", kind,
   });
@@ -43,8 +34,6 @@ async function main() {
   ];
   for (const [label, pass] of probes) console.log(pass ? "  ✓" : "  ✗", label);
 
-  // ── chunk-usage quality (P1-5 regression): a chunk produced inside an
-  // AI-flagged erroneous span is usage evidence (3), never mastery (5) ─────
   const CLEAN =
     "Technology plays a key role in modern education because it helps students keep up with change every day.";
   const FLAWED =

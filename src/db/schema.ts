@@ -14,13 +14,10 @@ import type {
   VocabStatus,
 } from "@/lib/types";
 
-// ── Identity & profile ──────────────────────────────────────────────────────
 
 export const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
-  // V8: each exam goal (ielts|cet4|cet6) is its own learning-memory namespace —
-  // one row per profile, selected by the active exam in app_config
   examProfile: text("exam_profile").$type<"ielts" | "cet4" | "cet6">().notNull().default("ielts"),
   createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
 });
@@ -49,8 +46,6 @@ export const learningProfiles = sqliteTable("learning_profiles", {
       .$type<string[]>()
       .notNull()
       .default([]),
-    // Listening sub-profile: { global, wordRecognition, connectedSpeech, weakForms, speed }
-    // levels "A2"|"B1"|"B2" — the real bottleneck map, updated by Listening Lab sessions.
     listeningProfile: text("listening_profile", { mode: "json" })
       .$type<Record<string, string>>()
       .notNull()
@@ -59,7 +54,6 @@ export const learningProfiles = sqliteTable("learning_profiles", {
   updatedAt: integer("updated_at").notNull().$defaultFn(() => Date.now()),
 });
 
-// ── Content corpus ──────────────────────────────────────────────────────────
 
 export const contents = sqliteTable(
   "contents",
@@ -69,50 +63,44 @@ export const contents = sqliteTable(
     title: text("title").notNull(),
     topic: text("topic").notNull(),
     cefr: text("cefr").$type<CEFR>().notNull(),
-    // V9: AI difficulty classification evidence (confidence + one-line reason).
-    // Empty = never AI-classified; the cefr column itself may hold pre-existing
-    // corpus annotations or an AI result — never a silent local guess.
     cefrMeta: text("cefr_meta", { mode: "json" })
       .$type<{ confidence?: number; summary?: string; estimated?: true }>()
       .notNull()
       .default({}),
-    difficulty: integer("difficulty").notNull().default(3), // 1-5
-    vocabDensity: real("vocab_density").notNull().default(0.5), // 0-1
-    grammarComplexity: integer("grammar_complexity").notNull().default(3), // 1-5
-    ieltsRelevance: integer("ielts_relevance").notNull().default(3), // 1-5
+    difficulty: integer("difficulty").notNull().default(3),
+    vocabDensity: real("vocab_density").notNull().default(0.5),
+    grammarComplexity: integer("grammar_complexity").notNull().default(3),
+    ieltsRelevance: integer("ielts_relevance").notNull().default(3),
     summaryEn: text("summary_en").notNull().default(""),
-    body: text("body").notNull(), // article text or listening transcript
-    audioUrl: text("audio_url"), // real recording (e.g. Cambridge MP3) — whole-content playback
+    body: text("body").notNull(),
+    audioUrl: text("audio_url"),
     minutes: integer("minutes").notNull().default(10),
-    fingerprint: text("fingerprint"), // sha256 of normalized body — import dedup guard
-    // V8: corpus namespace — imported material belongs to the exam that was
-    // active at import time; seeded Cambridge corpus is ielts
+    fingerprint: text("fingerprint"),
     examProfile: text("exam_profile").$type<"ielts" | "cet4" | "cet6">().notNull().default("ielts"),
     createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
   },
   (t) => [index("idx_contents_type").on(t.type), index("idx_contents_exam").on(t.examProfile)],
 );
 
-// ── Local import system (V6): every uploaded file, its fate, and its content ─
 
 export const importedResources = sqliteTable(
   "imported_resources",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
     userId: integer("user_id").notNull(),
-    fileName: text("file_name").notNull(), // display only — never a path
+    fileName: text("file_name").notNull(),
     resourceType: text("resource_type").$type<"document" | "subtitle" | "image" | "audio" | "video">().notNull(),
-    format: text("format").notNull(), // pdf|docx|txt|md|png|jpg|webp|srt|vtt|mp3|wav|m4a|mp4
+    format: text("format").notNull(),
     mimeType: text("mime_type").notNull().default(""),
     fileSize: integer("file_size").notNull(),
-    contentHash: text("content_hash").notNull(), // sha256 of raw bytes — file-level dedup
-    storageKey: text("storage_key").notNull(), // generated uuid name inside data/uploads
+    contentHash: text("content_hash").notNull(),
+    storageKey: text("storage_key").notNull(),
     status: text("status")
       .$type<"ready" | "duplicate" | "needs_attention" | "needs_transcription" | "failed">()
       .notNull(),
     examProfile: text("exam_profile").$type<"ielts" | "cet4" | "cet6">().notNull().default("ielts"),
     error: text("error"),
-    contentId: integer("content_id"), // resulting contents row, when ready
+    contentId: integer("content_id"),
     /** P0 ownership contract: true → THIS import created the contentId row
      * (delete-all may remove it); false → contentId only references content
      * that existed first (duplicate of a paste/seed/other import — never
@@ -130,19 +118,17 @@ export const importedResources = sqliteTable(
   ],
 );
 
-/** Content rotation history — drives selectNextContent cooldown/rotation:
- *  what was used, when, how often, and whether it reached completion. */
 export const contentHistory = sqliteTable(
   "content_history",  {
     id: integer("id").primaryKey({ autoIncrement: true }),
     userId: integer("user_id").notNull(),
     contentId: integer("content_id").notNull(),
-    skill: text("skill").notNull(), // reading|listening (content type at use time)
+    skill: text("skill").notNull(),
     startedAt: integer("started_at").notNull(),
     completedAt: integer("completed_at"),
     lastUsedAt: integer("last_used_at").notNull(),
     timesUsed: integer("times_used").notNull().default(1),
-    completionStatus: text("completion_status").notNull().default("in_progress"), // in_progress|completed
+    completionStatus: text("completion_status").notNull().default("in_progress"),
   },
   (t) => [
     uniqueIndex("uq_content_history_user_content").on(t.userId, t.contentId),
@@ -157,7 +143,7 @@ export const sentences = sqliteTable(
     contentId: integer("content_id").notNull(),
     orderNo: integer("order_no").notNull(),
     text: text("text").notNull(),
-    wordAnalysis: text("word_analysis", { mode: "json" }), // cached per-word lookups
+    wordAnalysis: text("word_analysis", { mode: "json" }),
     sentenceAnalysis: text("sentence_analysis", { mode: "json" }),
   },
   (t) => [index("idx_sentences_content").on(t.contentId)],
@@ -180,15 +166,12 @@ export const listeningClips = sqliteTable(
   (t) => [index("idx_clips_content").on(t.contentId)],
 );
 
-// ── Language knowledge ──────────────────────────────────────────────────────
-// Corpus chunks (userId = null) are pre-authored and attached to seed contents.
-// When a user saves one, a personal copy is created with userId set.
 
 export const vocabularies = sqliteTable(
   "vocabularies",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    userId: integer("user_id"), // null = corpus entry owned by the seed library
+    userId: integer("user_id"),
     headword: text("headword").notNull(),
     pos: text("pos").notNull().default(""),
     cefr: text("cefr").$type<CEFR>(),
@@ -199,12 +182,8 @@ export const vocabularies = sqliteTable(
       .$type<string[]>()
       .notNull()
       .default([]),
-    // Corpus rows only: per-word pronunciation audio (/audio/vocab/<topic>/<word>.mp3
-    // or /audio/179/<word>.mp3), wired from the my-ielts material repo. Null = no audio.
     audioUrl: text("audio_url"),
     status: text("status").$type<VocabStatus>().notNull().default("passive"),
-    // "认识" ≠ "听得出来": reading knowledge and listening recognition are
-    // tracked separately — listeningStrength is earned only by hearing it.
     listeningStrength: integer("listening_strength").notNull().default(0),
     retrievalStrength: integer("retrieval_strength").notNull().default(0),
     lastReviewAt: integer("last_review_at"),
@@ -217,16 +196,16 @@ export const chunks = sqliteTable(
   "chunks",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    userId: integer("user_id"), // null = corpus chunk owned by the seed library
+    userId: integer("user_id"),
     text: text("text").notNull(),
     pattern: text("pattern").notNull().default(""),
     meaningEn: text("meaning_en").notNull().default(""),
     meaningZh: text("meaning_zh").notNull().default(""),
     examples: text("examples", { mode: "json" }).$type<string[]>().notNull().default([]),
-    register: text("register").notNull().default("neutral"), // neutral|informal|academic|ielts
+    register: text("register").notNull().default("neutral"),
     sourceContentId: integer("source_content_id"),
     retrievalStrength: integer("retrieval_strength").notNull().default(0),
-    activatedAt: integer("activated_at"), // set on first production success / accepted own sentence / real output use — Passive → Active
+    activatedAt: integer("activated_at"),
     lastReviewAt: integer("last_review_at"),
     createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
   },
@@ -236,21 +215,19 @@ export const chunks = sqliteTable(
   ],
 );
 
-/** Per-expression learning event stream — the honest ledger behind the funnel. */
 export const chunkEvents = sqliteTable(
   "chunk_events",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
     userId: integer("user_id").notNull(),
     chunkId: integer("chunk_id").notNull(),
-    type: text("type").notNull(), // guess|analysis|generation|...|listen_*|shadow|ielts_use
+    type: text("type").notNull(),
     detail: text("detail").notNull().default(""),
     createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
   },
   (t) => [index("idx_chunk_events").on(t.userId, t.chunkId)],
 );
 
-/** Listening error taxonomy — WHY each miss happened, not just that it did. */
 export const listeningMisses = sqliteTable(
   "listening_misses",
   {
@@ -258,26 +235,21 @@ export const listeningMisses = sqliteTable(
     userId: integer("user_id").notNull(),
     contentId: integer("content_id").notNull(),
     clipId: integer("clip_id"),
-    missed: text("missed").notNull(), // what the learner reported not catching
-    // A unknown | B known_not_recognized | C connected_speech | D weak_form
-    // E reduction | F speed | G attention | H meaning_integration
+    missed: text("missed").notNull(),
     category: text("category").notNull(),
     createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
   },
   (t) => [index("idx_listening_misses").on(t.userId, t.category)],
 );
 
-/** Shadowing attempts — structure ready for real pronunciation analysis;
- *  MVP stores clip-driven coach notes + self-check, never a fake score. */
 export const shadowAttempts = sqliteTable("shadow_attempts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
   contentId: integer("content_id").notNull(),
   clipId: integer("clip_id").notNull(),
   clipText: text("clip_text").notNull(),
-  // pronunciation/rhythm/stress/pausing/intonation/fluency — notes per dimension
   analysis: text("analysis", { mode: "json" }).$type<Record<string, string>>(),
-  engine: text("engine").notNull().default("clip-phenomena-notes"), // future: real analyser id
+  engine: text("engine").notNull().default("clip-phenomena-notes"),
   createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
 });
 
@@ -288,7 +260,7 @@ export const grammarPatterns = sqliteTable("grammar_patterns", {
   meaning: text("meaning").notNull().default(""),
   meaningZh: text("meaning_zh").notNull().default(""),
   examples: text("examples", { mode: "json" }).$type<string[]>().notNull().default([]),
-  kind: text("kind").notNull().default("grammar"), // grammar|sentence_pattern|spoken_pattern
+  kind: text("kind").notNull().default("grammar"),
   retrievalStrength: integer("retrieval_strength").notNull().default(0),
 });
 
@@ -296,11 +268,11 @@ export const lexicalRelations = sqliteTable(
   "lexical_relations",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    fromType: text("from_type").notNull(), // vocab|chunk
+    fromType: text("from_type").notNull(),
     fromId: integer("from_id").notNull(),
     toType: text("to_type").notNull(),
     toId: integer("to_id").notNull(),
-    relation: text("relation").notNull(), // collocation|synonym|contrast|derivative|related
+    relation: text("relation").notNull(),
     note: text("note").notNull().default(""),
   },
   (t) => [index("idx_rel_from").on(t.fromType, t.fromId)],
@@ -309,14 +281,13 @@ export const lexicalRelations = sqliteTable(
 export const userSentences = sqliteTable("user_sentences", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
-  refType: text("ref_type").notNull(), // chunk|vocab|grammar
+  refType: text("ref_type").notNull(),
   refId: integer("ref_id").notNull(),
   text: text("text").notNull(),
-  quality: text("quality").notNull().default("ungraded"), // good|ok|needs_work|ungraded
+  quality: text("quality").notNull().default("ungraded"),
   createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
 });
 
-// ── Attempts ────────────────────────────────────────────────────────────────
 
 export const speakingAttempts = sqliteTable("speaking_attempts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -339,7 +310,7 @@ export const speakingAttempts = sqliteTable("speaking_attempts", {
 export const writingAttempts = sqliteTable("writing_attempts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
-  taskType: text("task_type").notNull().default("task2"), // task1|task2|general
+  taskType: text("task_type").notNull().default("task2"),
   prompt: text("prompt").notNull(),
   text: text("text").notNull(),
   feedback: text("feedback", { mode: "json" }),
@@ -361,10 +332,10 @@ export const errors = sqliteTable(
     wrongForm: text("wrong_form").notNull(),
     correctForm: text("correct_form").notNull(),
     explanation: text("explanation").notNull().default(""),
-    source: text("source").notNull().default("manual"), // manual|ai
-    sourceModule: text("source_module").notNull().default("review"), // reading|listening|speaking|writing|review|ielts
-    languageItemId: integer("language_item_id"), // linked chunk/vocab/grammar item
-    severity: text("severity").notNull().default("medium"), // low|medium|high
+    source: text("source").notNull().default("manual"),
+    sourceModule: text("source_module").notNull().default("review"),
+    languageItemId: integer("language_item_id"),
+    severity: text("severity").notNull().default("medium"),
     occurrenceCount: integer("occurrence_count").notNull().default(1),
     correctedCount: integer("corrected_count").notNull().default(0),
     failedCount: integer("failed_count").notNull().default(0),
@@ -379,7 +350,6 @@ export const errors = sqliteTable(
   ],
 );
 
-// ── Retrieval engine (the product's heart) ──────────────────────────────────
 
 export const retrievalItems = sqliteTable(
   "retrieval_items",
@@ -428,21 +398,20 @@ export const reviewHistory = sqliteTable(
     prompt: text("prompt").notNull().default(""),
     expected: text("expected").notNull().default(""),
     userResponse: text("user_response").notNull().default(""),
-    correct: integer("correct").notNull().default(0), // 0/1
-    quality: integer("quality").notNull().default(0), // 0-5
+    correct: integer("correct").notNull().default(0),
+    quality: integer("quality").notNull().default(0),
     createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
   },
   (t) => [index("idx_history_item").on(t.retrievalItemId)],
 );
 
-// ── Missions & progress ─────────────────────────────────────────────────────
 
 export const dailyMissions = sqliteTable(
   "daily_missions",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
     userId: integer("user_id").notNull(),
-    date: text("date").notNull(), // YYYY-MM-DD local
+    date: text("date").notNull(),
     plan: text("plan", { mode: "json" }).$type<MissionPlan>().notNull(),
     status: text("status").$type<"pending" | "completed">().notNull().default("pending"),
     counters: text("counters", { mode: "json" })
@@ -471,10 +440,10 @@ export const userProgress = sqliteTable(
 export const ieltsResults = sqliteTable("ielts_results", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
-  skill: text("skill").notNull(), // overall|listening|reading|writing|speaking
+  skill: text("skill").notNull(),
   score: real("score").notNull(),
   bandDetails: text("band_details", { mode: "json" }),
-  source: text("source").notNull().default("self"), // self|estimate|attempt
+  source: text("source").notNull().default("self"),
   date: text("date").notNull(),
 });
 
@@ -482,13 +451,12 @@ export const learningSessions = sqliteTable("learning_sessions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
   missionId: integer("mission_id"),
-  type: text("type").notNull(), // mission|review|lab|speaking|writing
+  type: text("type").notNull(),
   startedAt: integer("started_at").notNull().$defaultFn(() => Date.now()),
   endedAt: integer("ended_at"),
   summary: text("summary"),
 });
 
-// ── ECDICT dictionary corpus (imported, read-only) ──────────────────────────
 
 export const dictionary = sqliteTable("dictionary", {
   word: text("word").primaryKey(),
@@ -496,20 +464,19 @@ export const dictionary = sqliteTable("dictionary", {
   definitionEn: text("definition_en").notNull().default(""),
   translationZh: text("translation_zh").notNull().default(""),
   pos: text("pos").notNull().default(""),
-  collins: integer("collins").notNull().default(0), // Collins star rating 1-5
-  oxford: integer("oxford").notNull().default(0), // 1 = Oxford 3000
-  tag: text("tag").notNull().default(""), // zk/gk/cet4/cet6/ky/toefl/ielts...
-  bnc: integer("bnc").notNull().default(0), // BNC frequency rank (smaller = commoner)
-  frq: integer("frq").notNull().default(0), // COCA frequency rank
-  exchange: text("exchange").notNull().default(""), // morphology: p:d/i:ing/3:s...
+  collins: integer("collins").notNull().default(0),
+  oxford: integer("oxford").notNull().default(0),
+  tag: text("tag").notNull().default(""),
+  bnc: integer("bnc").notNull().default(0),
+  frq: integer("frq").notNull().default(0),
+  exchange: text("exchange").notNull().default(""),
 });
 
 export const wordLemmas = sqliteTable("word_lemmas", {
-  form: text("form").primaryKey(), // inflected surface form
-  base: text("base").notNull(), // canonical base form
+  form: text("form").primaryKey(),
+  base: text("base").notNull(),
 });
 
-/** Daily snapshot of the user's complete learning state. */
 export const learningSnapshots = sqliteTable(
   "learning_snapshots",
   {
@@ -522,7 +489,6 @@ export const learningSnapshots = sqliteTable(
   (t) => [uniqueIndex("uq_snapshot_user_date").on(t.userId, t.date)],
 );
 
-/** A single measurable change with full evidence trail. */
 export const progressEvents = sqliteTable(
   "progress_events",
   {
@@ -539,7 +505,6 @@ export const progressEvents = sqliteTable(
   (t) => [index("idx_progress_user_metric").on(t.userId, t.metric)],
 );
 
-/** IELTS tasks — the measurement + transfer units. */
 export const ieltsTasks = sqliteTable("ielts_tasks", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   taskType: text("task_type").notNull(),
@@ -549,27 +514,17 @@ export const ieltsTasks = sqliteTable("ielts_tasks", {
   prompt: text("prompt").notNull(),
   content: text("content"),
   questions: text("questions", { mode: "json" }),
-  /** Optional per-question explanations (Chinese): {examId, passageNotes[], questionExplanations[]} —
-   * from the IELTS-practice reading bank; shown after submission. Null = none. */
   explanations: text("explanations", { mode: "json" }),
   targetChunkIds: text("target_chunk_ids", { mode: "json" }).$type<number[]>().notNull().default([]),
   estimatedBand: real("estimated_band").notNull().default(6),
   timeLimitMinutes: integer("time_limit_minutes").notNull().default(20),
   source: text("source").notNull().default("seed"),
-  /** Listening tasks: audio file under public/ to play while answering (null = none). */
   audioUrl: text("audio_url"),
   createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => [
-  // Covers "which tasks of this skill, at which difficulty": adaptive
-  // selection reads id + difficulty for one skill and loads only the task it
-  // serves — without the index that read walks the table's main pages even
-  // though the passages and questions it carries are never touched.
   index("idx_ielts_tasks_skill_difficulty").on(t.skill, t.difficulty),
 ]);
 
-// ── V12.2 CET written-test tasks (official structure: 写作|听力|阅读|翻译) ────
-// Shape mirrors ielts_tasks where useful but stays a separate table: the
-// IELTS engine keeps its contract; CET never touches it and vice versa.
 
 export type CetSection = "writing" | "listening" | "reading" | "translation";
 export type CetTaskSource = "official" | "synthetic_test" | "user_imported";
@@ -605,7 +560,6 @@ export const cetTasks = sqliteTable(
   ],
 );
 
-/** V12.2: CET written-test attempt records — real evidence for readiness. */
 export const cetAttempts = sqliteTable(
   "cet_attempts",
   {
@@ -626,8 +580,6 @@ export const cetAttempts = sqliteTable(
   ],
 );
 
-/** V12.2.1: CET Exam-Mode sessions — server-clock section timing.
- * Refresh/back/remount cannot reset or add time: all truth is here. */
 export const cetExamSessions = sqliteTable(
   "cet_exam_sessions",
   {
@@ -638,7 +590,6 @@ export const cetExamSessions = sqliteTable(
     currentSection: text("current_section").$type<"writing" | "listening" | "reading" | "translation">().notNull(),
     examStartTime: integer("exam_start_time").notNull(),
     sectionStartTime: integer("section_start_time"),
-    /** {section: {responses, freeText, sectionEndTime, timedOut}} */
     answers: text("answers", { mode: "json" }).$type<Record<string, unknown>>().notNull().default({}),
     timedOut: text("timed_out", { mode: "json" }).$type<string[]>().notNull().default([]),
     submittedAt: integer("submitted_at"),
@@ -650,7 +601,6 @@ export const cetExamSessions = sqliteTable(
   ],
 );
 
-/** One IELTS attempt with full results. */
 export const ieltsAttempts = sqliteTable(
   "ielts_attempts",
   {
@@ -683,9 +633,7 @@ export const ieltscbImports = sqliteTable(
     userId: integer("user_id").notNull(),
     /** linked ielts_tasks.id (source="ieltscb") */
     taskId: integer("task_id").notNull(),
-    /** latest linked ielts_attempts.id (external session result) */
     attemptId: integer("attempt_id"),
-    /** ieltscb external identifiers */
     paperId: integer("paper_id").notNull(),
     chaptersId: integer("chapters_id").notNull(),
     pType: integer("p_type").notNull(),
@@ -695,11 +643,8 @@ export const ieltscbImports = sqliteTable(
     title: text("title").notNull(),
     breadcrumb: text("breadcrumb"),
     parserVersion: text("parser_version").notNull(),
-    /** sha256 of the raw JSON — change detection for updates */
     rawHash: text("raw_hash").notNull(),
-    /** sanitized raw API payload, preserved for future re-adaptation */
     rawSnapshot: text("raw_snapshot", { mode: "json" }),
-    /** canonical conversion result (passage/questions/evidence/synonyms…) */
     canonical: text("canonical", { mode: "json" }),
     importWarnings: text("import_warnings", { mode: "json" }).$type<unknown[]>().notNull().default([]),
     createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
@@ -707,47 +652,31 @@ export const ieltscbImports = sqliteTable(
   },
   (t) => [
     index("idx_ieltscb_imports_user").on(t.userId),
-    // one report session (tid) imports once; same test re-taken gets a new tid
     index("idx_ieltscb_imports_report").on(t.userId, t.chaptersId, t.paperId, t.pType, t.tid),
     index("idx_ieltscb_imports_test").on(t.userId, t.chaptersId, t.paperId, t.pType),
   ],
 );
 
-/** V15.1 Wrong→Practice ledger — provenance for every targeted practice
- *  attempt, SEPARATE from the original error (which is never modified).
- *  Grading/scheduling itself lives in the existing retrieval/retention
- *  engines (submitRetentionReview writes review_history + updates the
- *  ladder); this table only records WHERE the practice came from. */
 export const wrongPracticeLog = sqliteTable(
   "wrong_practice_log",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
     userId: integer("user_id").notNull(),
-    /** client session id issued by /start — one submission per stage */
     sessionId: text("session_id").notNull(),
     errorId: integer("error_id").notNull(),
-    /** e.g. "IELTSCB report" | "Error Bank" | "Review" */
     source: text("source").notNull(),
     sourceQuestion: text("source_question"),
-    /** "retrieval" | "transfer" */
     practiceType: text("practice_type").notNull(),
-    /** "correct" | "partial" | "incorrect" */
     result: text("result").notNull(),
     quality: integer("quality").notNull().default(0),
     createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
   },
   (t) => [
     index("idx_wrong_practice_user").on(t.userId),
-    // round-2: UNIQUE — the database itself backstops the duplicate-stage
-    // guard so two concurrent submissions can never both grade + log
     uniqueIndex("uq_wrong_practice_session_stage").on(t.sessionId, t.practiceType),
   ],
 );
 
-/** Hardening: practice sessions ISSUED by startWrongPractice. A submission
- *  must present an id this table issued to the same learner for the same
- *  error — fabricated ids can no longer fabricate practice evidence (review
- *  counts, SM-2 churn). Rows are swept 24h after issue (next start). */
 export const wrongPracticeSessions = sqliteTable(
   "wrong_practice_sessions",
   {
@@ -759,7 +688,6 @@ export const wrongPracticeSessions = sqliteTable(
   (t) => [index("idx_wp_sessions_user").on(t.userId)],
 );
 
-/** Per-skill IELTS tracking — IELTS Performance ≠ Language Ability. */
 export const ieltsSkillProfiles = sqliteTable(
   "ielts_skill_profiles",
   {
@@ -779,29 +707,26 @@ export const ieltsSkillProfiles = sqliteTable(
   (t) => [uniqueIndex("uq_ielts_profile_user_skill").on(t.userId, t.skill)],
 );
 
-/** External learning sessions — user logs their own training with external AI tools. */
 export const externalSessions = sqliteTable("external_sessions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
-  tool: text("tool").notNull().default("chatgpt_external"), // chatgpt_external
-  skill: text("skill").notNull(), // listening|speaking
+  tool: text("tool").notNull().default("chatgpt_external"),
+  skill: text("skill").notNull(),
   durationMinutes: integer("duration_minutes").notNull().default(10),
-  difficulty: text("difficulty").notNull().default("medium"), // easy|medium|hard
-  selfAssessment: integer("self_assessment").notNull().default(3), // 1-5
+  difficulty: text("difficulty").notNull().default("medium"),
+  selfAssessment: integer("self_assessment").notNull().default(3),
   struggledWith: text("struggled_with"),
   missionId: integer("mission_id"),
   recommendedReason: text("recommended_reason"),
   createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => [index("idx_external_user").on(t.userId)]);
 
-/** App-level key/value config (AI provider credentials saved from Settings). */
 export const appConfig = sqliteTable("app_config", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
   updatedAt: integer("updated_at").notNull().$defaultFn(() => Date.now()),
 });
 
-// Shared row types used across services and pages.
 export type User = typeof users.$inferSelect;
 export type LearningProfile = typeof learningProfiles.$inferSelect;
 export type Content = typeof contents.$inferSelect;

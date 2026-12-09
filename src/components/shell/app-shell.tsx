@@ -59,10 +59,6 @@ export function AppShell({
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar aiLive={aiLive} examProfile={examProfile} onOpenMobileNav={() => setMobileOpen(true)} />
         <main className="flex-1">
-          {/* Page width is opt-out: labs that benefit from a wider canvas
-           * (Reading/Listening/Writing/IELTS) wrap their content in
-           * `.shell-wide`; narrow pages (Settings/Profile) use `.shell-narrow`.
-           * Default stays 6xl for focused content. */}
           <div className="app-frame mx-auto max-w-6xl px-4 py-10 sm:px-10 sm:py-12">{children}</div>
         </main>
       </div>

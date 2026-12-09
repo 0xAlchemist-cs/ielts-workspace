@@ -15,7 +15,7 @@ export async function GET(req: Request) {
   const limit = Math.min(30, Math.max(1, Number(url.searchParams.get("limit") || 10)));
   const filterParam = url.searchParams.get("filter");
   const filter = filterParam === "errors" ? "errors" : filterParam === "retention" ? "retention" : undefined;
-  const mode = url.searchParams.get("mode"); // quick | standard | deep
+  const mode = url.searchParams.get("mode");
   const actualLimit = mode === "quick" ? 5 : mode === "standard" ? 10 : mode === "deep" ? 20 : limit;
 
   const [queue, balance] = await Promise.all([
@@ -23,7 +23,6 @@ export async function GET(req: Request) {
     getReviewBalance(userId),
   ]);
 
-  // Categorize for display
   const categories = queue.reduce((acc, q) => {
     acc[q.category] = (acc[q.category] ?? 0) + 1;
     return acc;

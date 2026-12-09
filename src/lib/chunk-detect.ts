@@ -1,7 +1,5 @@
-// Regex map for detecting corpus chunks inside any sentence.
-// Keys are the canonical chunk texts stored in the chunks table.
 
-const AP = "[’']"; // curly or straight apostrophe
+const AP = "[’']";
 
 export const CHUNK_DETECT: Record<string, RegExp> = {
   "it turns out (that)": /\b(?:it|they|everything)\s+(?:turns|turned)\s+out\b/i,
@@ -35,12 +33,10 @@ export const CHUNK_DETECT: Record<string, RegExp> = {
   "without a second thought": /\bwithout\s+a\s+second\s+thought\b/i,
 };
 
-/** Which corpus chunks appear in the given sentence? */
 export function detectChunksInSentence(sentence: string): string[] {
   const found: string[] = [];
   for (const [text, re] of Object.entries(CHUNK_DETECT)) {
     if (re.test(sentence)) found.push(text);
   }
-  // "as far as ... is concerned" also matches plain "as far as" — fine.
   return found;
 }

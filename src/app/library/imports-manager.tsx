@@ -9,10 +9,6 @@ import { btn, RequestFeedback } from "@/components/ui";
 import { plural } from "@/lib/plural";
 import { deleteImportsAction } from "./import-actions";
 
-/* ── Your imports — the management side of the corpus center ────────────────
- * One quiet health line, three status chips, an honest list (state + reason +
- * open), and the two deliberate destructive/bulk actions. Parser internals,
- * hashes and queue metrics never appear. */
 
 export interface ImportRow {
   id: number;
@@ -47,7 +43,6 @@ export function ImportsManager({
     filter === "all" ? true : filter === "ready" ? r.status === "ready" || r.status === "duplicate" : r.status !== "ready" && r.status !== "duplicate",
   );
 
-  // status → human words; the snake_case never reaches the learner
   const statusHuman: Record<ImportRow["status"], string> = {
     ready: "Ready to learn",
     duplicate: "Already in your library",

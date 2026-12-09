@@ -1,7 +1,3 @@
-/** V15.2 Review Queue Unification verification — every source lands in the
- *  ONE canonical queue (generateReviewQueue) with merged reasons, one entry
- *  per item, priority + format rotation intact, and the mission batch drawn
- *  from the same queue. Run: npm run test:review-unified */
 import { and, eq } from "drizzle-orm";
 import { db } from "../src/db";
 import {
@@ -47,7 +43,6 @@ async function main() {
     uid = u.id;
     await db.insert(learningProfiles).values({ userId: uid, cefr: "B1", immersionLevel: 1, dailyMinutes: 45 });
 
-    /* seed one item per source, plus one item carrying THREE signals at once */
     const overdue = await seedChunk(uid, "as a result");
     await db.update(retrievalItems).set({ dueAt: Date.now() - 3 * DAY }).where(eq(retrievalItems.id, overdue.itemId));
 
@@ -71,10 +66,6 @@ async function main() {
       learningState: LS({ state: "retention" }),
     }).where(eq(retrievalItems.id, retention.itemId));
 
-    /* P1-3 regression: a retention item whose check is NOT yet due (checked
-       yesterday, 30-day interval → due in 29 days) must stay OUT of today's
-       queue. dueAt is also pushed far out so the 1-day almost-due grace can't
-       pull it in — this isolates the future-timestamp-treated-as-truthy bug. */
     const notYetDue = await seedChunk(uid, "bear in mind that");
     await db.update(retrievalItems).set({
       dueAt: Date.now() + 25 * DAY, successCount: 3, intervalDays: 30,
@@ -82,7 +73,6 @@ async function main() {
       learningState: LS({ state: "retention" }),
     }).where(eq(retrievalItems.id, notYetDue.itemId));
 
-    // the error ALSO carries a wrong-practice failure → overdue + recurring_error + wrong_practice
     await db.update(retrievalItems).set({ dueAt: Date.now() - DAY, failCount: 2 }).where(eq(retrievalItems.id, errItem.id));
     await db.insert(wrongPracticeLog).values({
       userId: uid, sessionId: "11111111-2222-3333-4444-555555555555", errorId: err.id,
@@ -90,7 +80,6 @@ async function main() {
       createdAt: Date.now() - DAY,
     });
 
-    /* ── the ONE queue ──────────────────────────────────────────────────── */
     const queue = await generateReviewQueue(uid, 20);
 
     const byItem = new Map(queue.map((q) => [q.retrievalItemId, q]));
@@ -103,14 +92,12 @@ async function main() {
       byItem.has(notYetDue.itemId) ? `leaked with reasons=${JSON.stringify(byItem.get(notYetDue.itemId)!.reasons)}` : "");
     check("⑥ wrong-practice failure → unified queue as a reason (no second queue)", byItem.get(errItem.id)!.reasons.includes("wrong_practice"));
 
-    /* ── one item, many reasons; never many entries ────────────────────── */
     const errEntries = queue.filter((q) => q.retrievalItemId === errItem.id);
     check("⑦ multi-signal item appears exactly ONCE (no duplicate tasks)", errEntries.length === 1, `got ${errEntries.length}`);
     check("⑧ all its reasons preserved on that single entry",
       ["overdue", "recurring_error", "wrong_practice"].every((r) => errEntries[0].reasons.includes(r)),
       JSON.stringify(errEntries[0]?.reasons));
 
-    /* ── priority + format rotation intact ─────────────────────────────── */
     const priorities = queue.map((q) => q.priority);
     check("⑨ priority computed & ordered (desc, 0-100)", priorities.every((p) => p >= 0 && p <= 100) &&
       priorities.every((p, i) => i === 0 || priorities[i - 1] >= p));
@@ -118,7 +105,6 @@ async function main() {
     check("⑩ format engine still decides variety (multiple formats present)", modes.size >= 2, [...modes].join(","));
     check("⑪ retention fields survive on entries (interval check metadata)", byItem.get(retention.itemId)!.mode === "retention_check" || byItem.get(retention.itemId)!.reasons.includes("retention_check"));
 
-    /* ── Error Bank + planner + session consume the same queue ─────────── */
     const [errRow] = await db.select().from(errorsT).where(eq(errorsT.id, err.id));
     check("⑫ Error Bank intact (row untouched, wired to its queue item)", errRow.wrongForm === "farming" && byItem.has(errItem.id));
 
@@ -131,7 +117,6 @@ async function main() {
     check("⑭ session contract: retrieval step pending when the queue has work",
       (mission.plan as { retrieval: { status: string } }).retrieval.status === "pending");
 
-    /* ── no duplicate task creation over repeated reads ─────────────────── */
     const again = await generateReviewQueue(uid, 20);
     check("⑮ re-reading the queue creates nothing (stable ids, no side effects)",
       again.length === queue.length && again.every((q, i) => q.retrievalItemId === queue[i].retrievalItemId));

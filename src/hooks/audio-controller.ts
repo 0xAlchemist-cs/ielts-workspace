@@ -53,7 +53,6 @@ export function useAudioController({
 
   const isReal = !!src;
 
-  /* ── element events: the element is the source of truth ────────────────── */
   useEffect(() => {
     const el = audioRef.current;
     if (!el || !src) return;
@@ -79,10 +78,6 @@ export function useAudioController({
     el.addEventListener("ended", onEnded);
     el.addEventListener("timeupdate", onTime);
     el.addEventListener("loadedmetadata", onMeta);
-    // The mp3 can finish loading metadata BEFORE this effect attaches the
-    // listeners (cached audio) — loadedmetadata then never fires and duration
-    // stays 0, breaking the scrub bar. Sync once from the element's reality.
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot element-state sync
     {
       if (Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration);
       if (el.readyState >= 3) setState((s) => (s === "loading" ? "idle" : s));
@@ -98,7 +93,6 @@ export function useAudioController({
     };
   }, [src]);
 
-  /* ── controls ──────────────────────────────────────────────────────────── */
 
   const pause = useCallback(() => {
     if (isReal) {
@@ -156,7 +150,6 @@ export function useAudioController({
     [isReal, onPlayTTS, rate],
   );
 
-  /** Play [start, end] then auto-pause at end — from any state. */
   const playSegment = useCallback(
     (start: number, end: number) => {
       if (!isReal) {
@@ -174,7 +167,6 @@ export function useAudioController({
     [isReal, onPlayTTS, rate],
   );
 
-  /** Jump back N seconds and keep playing. */
   const replayFrom = useCallback(
     (back: number) => {
       const el = audioRef.current;
@@ -189,7 +181,6 @@ export function useAudioController({
     if (audioRef.current) audioRef.current.playbackRate = r;
   }, []);
 
-  /* ── missed segments (learning feature, needs real audio) ──────────────── */
 
   const markMissed = useCallback(
     (at?: number, span = 8) => {
@@ -203,7 +194,6 @@ export function useAudioController({
     [isReal],
   );
 
-  /** Add a segment from a user-entered mm:ss timestamp ("locate missed part"). */
   const locateMissed = useCallback(
     (mmss: string) => {
       const m = mmss.match(/^(\d+):([0-5]?\d)$/);

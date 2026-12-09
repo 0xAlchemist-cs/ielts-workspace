@@ -15,7 +15,6 @@ import {
 } from "@/db/schema";
 import { getUserIdOrNull } from "@/server/current-user";
 
-/** One-click full data export — trust for a local-first learning OS. */
 export async function GET() {
   const userId = await getUserIdOrNull();
   if (!userId) return NextResponse.json({ error: "no user" }, { status: 401 });

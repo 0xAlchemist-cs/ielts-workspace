@@ -9,9 +9,6 @@ import { T, useImmersion } from "@/components/i18n";
 import { ThemeToggle, applyFontZoom, FONT_ZOOM_STEPS } from "@/components/theme";
 import { EXAM_PROFILES, lockedRouteOwner, type ExamProfile } from "@/lib/exam-profiles";
 
-/* ── Top Bar — one line of wayfinding; chrome, not content ───────────────────
- * The active exam goal always sits at the left: switching it switches the
- * whole workspace (corpus, memory, missions) — it must never be hidden. */
 
 const SECTION_MAP: { match: (p: string) => boolean; en: string; zh: string }[] = [
   { match: (p) => p === "/", en: "Today", zh: "今日" },
@@ -31,8 +28,6 @@ const SECTION_MAP: { match: (p: string) => boolean; en: string; zh: string }[] =
   { match: (p) => p.startsWith("/settings"), en: "Settings", zh: "设置" },
 ];
 
-/* Two language display modes, stored as legacy immersion levels in the DB:
- *  中英 = bilingual (levels 1–2) · 沉浸 = English only (levels 3–4) */
 const LANG_MODES: { value: number; label: string; title: string }[] = [
   { value: 1, label: "中英", title: "Bilingual — English + Chinese assistance 中英辅助" },
   { value: 4, label: "沉浸", title: "Immersion — English only 纯英文环境" },
@@ -99,9 +94,7 @@ export function Topbar({
     if (exam === examProfile) return;
     start(async () => {
       await setExamProfileAction(exam);
-      // context pages of the OLD exam (an open article, IELTS-only labs)
       // must not linger after the goal changes — navigating pulls a fresh
-      // tree for the new exam; shell pages refresh in place. (Doing both
       // raced: refresh could swallow the pending push.)
       if (/^\/(read|listen|ielts|writing)/.test(pathname)) router.push("/");
       else router.refresh();
@@ -111,7 +104,6 @@ export function Topbar({
   const owner = lockedRouteOwner(pathname);
   const section = SECTION_MAP.find((s) => s.match(pathname) && (owner === null || owner === examProfile));
 
-  // slider position = nearest preset step; dragging previews live, snaps to step
   const zoomIndex = (() => {
     let best = 0;
     FONT_ZOOM_STEPS.forEach((s, i) => {
@@ -127,7 +119,6 @@ export function Topbar({
 
   return (
     <header className="app-topbar material-header sticky top-0 z-30 flex h-[56px] shrink-0 items-center justify-between gap-3 border-b border-line px-4 sm:px-6">
-      {/* left — mobile nav + exam switcher + page title */}
       <div className="flex min-w-0 items-center gap-2.5">
         <button
           type="button"
@@ -138,7 +129,6 @@ export function Topbar({
           <Menu size={16} strokeWidth={1.8} />
         </button>
 
-        {/* active exam — always visible; feels like choosing a goal, not a db */}
         <div ref={examRef} className="relative">
           <button
             type="button"
@@ -181,7 +171,6 @@ export function Topbar({
         </span>
       </div>
 
-      {/* right — AI dot · Font zoom · Language · Appearance · Profile · Settings */}
       <div className="flex shrink-0 items-center gap-1.5">
         <span
           title={aiLive ? "Live AI provider connected" : "Offline Mock AI — set AI_BASE_URL + AI_API_KEY in .env.local to upgrade"}
@@ -189,8 +178,6 @@ export function Topbar({
           className={`mr-1 hidden h-1.5 w-1.5 rounded-full md:block ${aiLive ? "bg-ok" : "bg-warn"}`}
         />
 
-        {/* text size — discrete preset pills, same visual grammar as the
-         * language switcher next to it */}
         <div className="flex h-[30px] items-center gap-1.5" title="Text size 字号（90%–145%）">
           <span className="text-[13px] font-bold text-ink-3">Aa</span>
           <div className="flex items-center rounded-lg bg-surface-2 p-0.5">

@@ -37,7 +37,6 @@ const opt = (name) => {
 const target = path.resolve(opt("--db") ?? path.join(ROOT, "data", "app.db"));
 const PRODUCTION_DB = path.join(ROOT, "data", "app.db");
 
-// ── 1. production guard: runs before ANY database is opened ────────────────
 const isProduction = path.resolve(target) === path.resolve(PRODUCTION_DB);
 if (isProduction && !flag("--yes-production")) {
   console.error(
@@ -71,7 +70,6 @@ const snapshot = `${target}.pre-migrate-${stamp}.snapshot`;
   console.log(`[db-migrate] snapshot written: ${path.basename(snapshot)}`);
 }
 
-// ── 3. apply migrations (journal-deduplicated; re-runs are no-ops) ────────
 const sqlite = new Database(target);
 try {
   sqlite.pragma("journal_mode = WAL");
@@ -80,7 +78,6 @@ try {
   migrate(db, { migrationsFolder: MIGRATIONS_DIR });
   console.log("[db-migrate] migrations applied (or already up to date)");
 
-  // ── 4. post-verification ────────────────────────────────────────────────
   const integrity = sqlite.pragma("integrity_check");
   const ok = Array.isArray(integrity)
     ? integrity.length === 1 && integrity[0].integrity_check === "ok"

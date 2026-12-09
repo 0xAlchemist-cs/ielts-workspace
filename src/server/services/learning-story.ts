@@ -10,11 +10,9 @@ import { generateReviewQueue, getReviewBalance } from "./retention";
 
 export interface StoryEvent {
   at: number;
-  /** human line: what happened */
   en: string;
   zh: string;
   module: "reading" | "listening" | "review" | "practice" | "writing" | "exam";
-  /** rough item label when one exists ("farming → agriculture") */
   item?: string;
 }
 
@@ -25,9 +23,7 @@ export interface StoryProblem {
   explanation: string | null;
   occurrenceCount: number;
   lastSeenAt: number | null;
-  /** last targeted practice result, if any (wrong→practice log) */
   lastPractice: { result: string; at: number } | null;
-  /** the item's retrieval id when it sits in the canonical queue */
   queued: boolean;
 }
 

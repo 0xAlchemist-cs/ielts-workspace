@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   BookOpen,
@@ -19,17 +20,12 @@ import { T } from "@/components/i18n";
 import { btn } from "@/components/ui";
 import { completeTourAction } from "./actions";
 
-/* ── First-time tour — meet the rooms before you study in them ──────────────
- * The onboarding teaches WHERE things live (one category per screen, one
- * sentence each), not the learning science. The guided first loop stays
- * available as an optional link on the final screen — trying it is a choice,
- * never the opening move. */
 
 interface Stop {
   icon: LucideIcon;
   name: { en: string; zh: string };
-  line: { en: string; zh: string }; // what it is, in one sentence
-  detail: { en: string; zh: string }; // when you'd use it
+  line: { en: string; zh: string };
+  detail: { en: string; zh: string };
 }
 
 const STOPS: Stop[] = [
@@ -79,25 +75,23 @@ const MORE: { icon: LucideIcon; name: { en: string; zh: string }; note: { en: st
   { icon: Layers, name: { en: "Language", zh: "语言库" }, note: { en: "Everything you've saved: expressions, words, patterns", zh: "你存下的一切：表达、词、句式" } },
 ];
 
-const TOTAL = 6; // welcome + 4 stops + more — completion is the 7th screen
+const TOTAL = 6;
 
 export function WelcomeTour() {
+  const router = useRouter();
   const [step, setStep] = useState(0);
   const [pending, start] = useTransition();
 
   const next = () => setStep((s) => s + 1);
 
   const finish = () => {
-    // mark the tour done (cookie + ensures the user row exists) before landing
     start(async () => {
       await completeTourAction();
-      window.location.href = "/";
+      router.push("/");
     });
   };
 
   return (
-    // div, not main: AppShell already owns the page's <main> — nesting a
-    // second one is an a11y violation flagged in the V5 regression pass
     <div className="mx-auto flex min-h-screen w-full max-w-[560px] flex-col justify-center px-6 py-16">
       {step > 0 && (
         <div className="mb-10 flex items-center gap-1.5">
@@ -107,7 +101,6 @@ export function WelcomeTour() {
         </div>
       )}
 
-      {/* ── 0 · Welcome ─────────────────────────────────────────────────── */}
       {step === 0 && (
         <div className="enter">
           <h1 className="text-[30px] font-semibold leading-tight tracking-[-0.02em] text-ink text-pretty">
@@ -126,7 +119,6 @@ export function WelcomeTour() {
         </div>
       )}
 
-      {/* ── 1–4 · One category per screen ───────────────────────────────── */}
       {STOPS.map((stop, i) =>
         step === i + 1 ? (
           <div key={stop.name.en} className="enter">
@@ -150,7 +142,6 @@ export function WelcomeTour() {
         ) : null,
       )}
 
-      {/* ── 5 · Everything else, at a glance ────────────────────────────── */}
       {step === 5 && (
         <div className="enter">
           <p className="text-[12px] font-medium uppercase tracking-[0.07em] text-ink-3">
@@ -181,7 +172,6 @@ export function WelcomeTour() {
         </div>
       )}
 
-      {/* ── 6 · Done ────────────────────────────────────────────────────── */}
       {step === 6 && (
         <div className="enter">
           <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink text-pretty">

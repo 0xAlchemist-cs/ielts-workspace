@@ -8,16 +8,6 @@ import { asLearner, type LearnerRef } from "@/server/services/learner";
 import { occurrenceCounter } from "@/lib/multi-match";
 import { bodyStats, type BodyStats } from "@/lib/body-stats";
 
-/* ── Content Selection / Rotation / Fallback Engine ──────────────────────────
- * One question it answers: "what should this learner open next?" for any
- * skill. Guarantees:
- *   1. NEVER returns null while a valid readable content exists — filters
- *      relax gradually (anti-repeat window shrinks, CEFR/difficulty only
- *      shape the score, never hard-exclude).
- *   2. Deterministic — no randomness; the same DB state always picks the
- *      same content (refresh-stable).
- *   3. Rotation — never-used content outranks used; the most-recently-used
- *      sinks; same content can't repeat while alternatives exist. */
 
 export type SelectionSkill = "reading" | "listening";
 export type CompletionStatus = "new" | "in_progress" | "completed" | "reviewable";
@@ -26,33 +16,24 @@ export interface SelectedContent {
   content: Content;
   status: CompletionStatus;
   score: number;
-  /** 0 = no relaxation needed; each +1 means the anti-repeat window shrank. */
   fallbackLevel: number;
-  /** developer-facing factor summary (observability, V10 P23) */
   reason: string;
-  /** learner-facing why-this (V10 P24) — data-backed, bilingual */
   reasonHuman: { en: string; zh: string };
   /** V13.2: strength relative to the learner's level (Good fit / Stretching) */
   strength: { en: string | null; zh: string | null };
 }
 
 export interface SelectionInput {
-  /** a userId, or the Learner the caller already opened for this pass */
   userId: LearnerRef;
   skill: SelectionSkill;
-  /** Defaults to the user's profile CEFR. */
   cefr?: string;
-  /** Hard exclusions (e.g. "not the content shown in the other slot today"). */
   excludeContentIds?: number[];
-  /** Mission/topic hint — contents whose topic matches score higher. */
   topics?: string[];
-  /** Test hook: restrict the pool to given ids. */
   restrictToIds?: number[];
 }
 
 const CEFR_LEVEL: Record<string, number> = { A1: 1, A2: 2, B1: 3, B2: 4, C1: 5, C2: 6 };
 
-/** Real English prose only — CJK appendices and stubs can't anchor a session. */
 export function isReadableContent(c: Content): boolean {
   return c.body.length >= 800 && bodyStats(c.body).latinShare >= 0.6;
 }
@@ -106,7 +87,6 @@ export function saveTextMaterial(
   return { ...row, created: true };
 }
 
-/** Record that the learner opened a content (page entry = a use). */
 export async function markContentUsed(userId: number, contentId: number): Promise<void> {
   const [c] = await db
     .select({ type: contents.type })
@@ -138,7 +118,6 @@ export async function markContentUsed(userId: number, contentId: number): Promis
   }
 }
 
-/** The learner finished the content's session (mission step done). */
 export async function markContentCompleted(userId: number, contentId: number): Promise<void> {
   await db
     .update(contentHistory)
@@ -146,22 +125,10 @@ export async function markContentCompleted(userId: number, contentId: number): P
     .where(and(eq(contentHistory.userId, userId), eq(contentHistory.contentId, contentId)));
 }
 
-/**
- * ContentScore =
- *   30% skill match (pool is skill-filtered → constant 1; weight kept for
- *                  cross-skill comparisons in reports)
- * + 20% CEFR match (±1 level tolerated at reduced value)
- * + 15% IELTS relevance
- * + 15% novelty (never used > used once > used often)
- * + 10% LanguageItem value (active-but-not-yet-retained items sourced here)
- * + 10% mission/topic relevance
- * Then cooldown penalties: used <24h ago −0.25; heavily used recently −0.15.
- */
 export async function selectNextContent(input: SelectionInput): Promise<SelectedContent | null> {
   const { skill } = input;
   const L = asLearner(input.userId);
 
-  // exam-profile pool: the mission never crosses corpus namespaces (V8)
   const exam = await getActiveExam();
   const loaded = await db.select().from(contents).where(and(eq(contents.type, skill), eq(contents.examProfile, exam)));
   const shapeOf = new Map<number, BodyStats>();
@@ -174,7 +141,6 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
   const pool = readable
     .filter((c) => (input.restrictToIds ? input.restrictToIds.includes(c.id) : true))
     .filter((c) => !input.excludeContentIds?.includes(c.id));
-  // Genuinely empty pool → caller must render an empty state, never a blank page.
   if (pool.length === 0) return null;
 
   const myLevel = CEFR_LEVEL[input.cefr || (await L.profile())?.cefr || "B2"] ?? 4;
@@ -184,12 +150,6 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
   const history = new Map(historyRows.map((h) => [h.contentId, h]));
   const recent = [...historyRows].sort((a, b) => b.lastUsedAt - a.lastUsedAt).map((h) => h.contentId);
 
-  // LanguageItem value has two complementary signals (V10.1):
-  //  a) provenance — this content SOURCED the learner's mid-ladder items
-  //  b) need-overlap — the learner's live weak expressions / recurring-error
-  //     corrections occur IN THIS TEXT, so reading it reinforces them in a
-  //     fresh context. Either signal can carry the factor; neither alone is
-  //     required.
   const [allChunks, allItems, allErrors] = await Promise.all([L.chunks(), L.items(), L.errors()]);
   const stateByChunk = new Map<number, RetrievalItem["learningState"]>();
   for (const it of allItems) {
@@ -206,15 +166,11 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
     }
     if (ch.text.length >= 4) weakNeedTexts.push(ch.text);
   }
-  // "live" = not resolved: an error that is improving still deserves reinforcement
   for (const e of allErrors) {
     if (e.status === "resolved") continue;
     const form = e.correctForm.trim();
-    if (form.length >= 4) weakNeedTexts.push(form); // short forms ("at") would match everywhere
+    if (form.length >= 4) weakNeedTexts.push(form);
   }
-  // One pass per article instead of a scan per expression. Patterns are
-  // lowercased once and carry multiplicity, so two needs sharing a spelling
-  // both count — exactly what the includes() loop reported.
   const needWeight = new Map<string, number>();
   for (const t of weakNeedTexts) {
     const key = t.toLowerCase();
@@ -223,8 +179,6 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
   const countNeeds = occurrenceCounter([...needWeight.keys()], { weights: [...needWeight.values()] });
   const needHits = (body: string): number => (needWeight.size ? countNeeds(body.toLowerCase()) : 0);
 
-  // Anti-repeat with graduated relaxation: exclude last-3 → last-2 → last-1 →
-  // allow repeat. A single-content pool re-uses that content (never null).
   let candidates = pool;
   let fallbackLevel = 3;
   for (let n = Math.min(3, recent.length); n >= 0; n--) {
@@ -237,13 +191,9 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
     }
   }
 
-  const lastUsed = (id: number) => history.get(id)?.lastUsedAt ?? -1; // never-used = oldest
+  const lastUsed = (id: number) => history.get(id)?.lastUsedAt ?? -1;
   const now = Date.now();
 
-  // V13.2 topic diversity: ≥2 same-topic uses in the last 7 days → gentle
-  // fatigue penalty — but a strong learning-need (all 10% itemValue) earns
-  // its reinforcement and the penalty is waived (spec: diversity applies
-  // "where learning value is comparable"). Counted once per topic: the old
   // per-candidate lookup rescanned the history for every candidate (H × C²).
   const topicById = new Map(candidates.map((c) => [c.id, c.topic]));
   const recentTopicUses = new Map<string, number>();
@@ -260,19 +210,16 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
     const ielts = c.ieltsRelevance / 5;
     const times = history.get(c.id)?.timesUsed ?? 0;
     const novelty = times === 0 ? 1 : times === 1 ? 0.5 : 0.15;
-    // provenance (weakByContent) OR in-text need-overlap — either reinforces
     const itemValue = Math.min(1, Math.max((weakByContent.get(c.id) ?? 0) / 5, hits / 3));
     const missionRel = input.topics?.includes(c.topic) ? 1 : 0.3;
     let score =
       0.3 * skillMatch + 0.2 * cefrMatch + 0.15 * ielts + 0.15 * novelty + 0.1 * itemValue + 0.1 * missionRel;
     const h = history.get(c.id);
     if (h) {
-      if (now - h.lastUsedAt < 86_400_000) score -= 0.25; // < 1 day → cooldown
+      if (now - h.lastUsedAt < 86_400_000) score -= 0.25;
       if (h.timesUsed >= 3 && now - h.lastUsedAt < 3 * 86_400_000) score -= 0.15;
     }
     if ((recentTopicUses.get(c.topic) ?? 0) >= 2 && itemValue < 0.9) score -= 0.1;
-    // V13.2 quality gate: thin/fragmented content sits lower in the pool but
-    // never blocked — manual access from the Library stays unrestricted
     const shape = shapeOf.get(c.id)!;
     if (shape.words < 120 || shape.sentences < 5) score -= 0.15;
     return score;
@@ -306,8 +253,6 @@ export async function selectNextContent(input: SelectionInput): Promise<Selected
         ? "completed, re-queued by rotation"
         : "in progress, continuing rotation";
 
-  // human why-this (V10 P24): built from the same real factors, never invented
-  // V13.2: strength label derived from CEFR distance (Good fit / Stretching)
   const d = Math.abs((CEFR_LEVEL[pick.c.cefr] ?? 4) - myLevel);
   const strength = d === 0
     ? { en: "Good fit", zh: "正合适" }

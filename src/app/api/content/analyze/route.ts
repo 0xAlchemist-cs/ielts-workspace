@@ -5,7 +5,6 @@ import { badRequest, readJsonBody, stringField } from "@/lib/request";
 
 const MAX_TEXT_CHARS = 20_000;
 
-/** POST /api/content/analyze — analyze raw English text */
 export async function POST(req: Request) {
   const userId = await getUserIdOrNull();
   if (!userId) return NextResponse.json({ error: "no user" }, { status: 401 });

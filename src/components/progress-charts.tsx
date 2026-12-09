@@ -15,14 +15,7 @@ import type {
 import { bandShare } from "@/lib/goal-plan-math";
 import { readinessStateText } from "@/lib/readiness-types";
 
-/* ── Progress visuals — the target plan and four charts for /progress.
- *
- * Every mark is a number the server derived from graded evidence or from the
- * learner's own event rows (goal-plan.ts / progress-charts.ts). An unmeasured
- * skill says so; an empty range says so. No chart library, no JS animation —
- * plain SVG and CSS so the page stays server-renderable and calm. */
 
-// both band charts draw the whole 0–9 scale: a learner at 3.0 is on the picture
 const pct = (b: number) => bandShare(b) * 100;
 const band = (b: number | null) => (b == null ? "—" : b.toFixed(1));
 
@@ -119,7 +112,6 @@ function TargetGapChart({ skills }: { skills: SkillGoal[] }) {
   );
 }
 
-/* ── The plan — target header, gap chart, ladder, ordered priorities ─────── */
 
 export function GoalPlanSection({ plan }: { plan: GoalPlan }) {
   const bilingual = useBilingual();
@@ -218,7 +210,6 @@ export function GoalPlanSection({ plan }: { plan: GoalPlan }) {
 
       {plan.targetBand != null && (
         <>
-          {/* how the learner's own daily minutes split across the skills */}
           {totalMinutes > 0 && (
             <div className="mt-4">
               <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-2">
@@ -298,7 +289,6 @@ export function GoalPlanSection({ plan }: { plan: GoalPlan }) {
   );
 }
 
-/* ── Band trend — one small chart per skill, shared 4–9 scale ────────────── */
 
 const TREND_W = 300;
 const TREND_H = 136;
@@ -428,7 +418,6 @@ export function BandTrendGrid({ trend }: { trend: BandTrend[] }) {
   );
 }
 
-/* ── Activity heatmap — one cell per local day, Monday-first weeks ────────── */
 
 const CELL = 13;
 const STEP = 16;
@@ -440,8 +429,6 @@ function levelOf(count: number, max: number): number {
   const r = count / max;
   return r <= 0.25 ? 1 : r <= 0.5 ? 2 : r <= 0.75 ? 3 : 4;
 }
-// level 0 (a day without activity) is the faint track cell — the calendar
-// grid stays readable; future days are left blank
 const LEVEL_OPACITY = [1, 0.35, 0.6, 0.8, 1];
 
 export function ActivityHeatmapChart({ activity }: { activity: ActivityHeatmap }) {
@@ -450,7 +437,6 @@ export function ActivityHeatmapChart({ activity }: { activity: ActivityHeatmap }
   const width = HM_LEFT + weeks * STEP - (STEP - CELL) + 2;
   const height = HM_TOP + 7 * STEP - (STEP - CELL) + 2;
   const MONTH_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  // label the first column and every column whose Monday opens a new month
   const monthLabels: { col: number; text: string }[] = [];
   for (let col = 0; col < weeks; col++) {
     const first = activity.days[col * 7];
@@ -548,7 +534,6 @@ export function ActivityHeatmapChart({ activity }: { activity: ActivityHeatmap }
   );
 }
 
-/* ── Memory ladder — where every expression in the bank sits ──────────────── */
 
 export function MemoryLadderChart({ memory, total }: { memory: MemoryStage[]; total: number }) {
   return (

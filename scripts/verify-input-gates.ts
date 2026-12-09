@@ -1,7 +1,3 @@
-/** Input-gate regression: every POST route must answer malformed / wrong-type /
- *  oversized input with 400 — never a 500 — and pass well-formed input through.
- * Calls the route handlers directly (no HTTP server needed). Positive controls
- * use nonexistent ids so they terminate at a 404 without writing anything. */
 import { POST as analyzePost } from "../src/app/api/content/analyze/route";
 import { POST as reviewAnswerPost } from "../src/app/api/review/answer/route";
 import { POST as issueReviewPost } from "../src/app/api/review/queue/route";
@@ -33,7 +29,6 @@ const validText =
   "anywhere and practice speaking with partners around the world every single day without paying money.";
 
 async function main() {
-  // ── /api/content/analyze ─────────────────────────────────────────────────
   check("analyze: malformed JSON → 400", (await status(analyzePost, "{bad")) === 400);
   check("analyze: wrong type → 400", (await status(analyzePost, { text: 123 })) === 400);
   check("analyze: >20k chars → 400", (await status(analyzePost, { text: LONG })) === 400);
@@ -41,7 +36,6 @@ async function main() {
   const analyzeJson = (await okAnalyze.json()) as { wordCount?: number };
   check("analyze: valid text → 200", okAnalyze.status === 200 && (analyzeJson.wordCount ?? 0) > 0);
 
-  // ── /api/review/answer ───────────────────────────────────────────────────
   check("review: malformed JSON → 400", (await status(reviewAnswerPost, "{bad")) === 400);
   check(
     "review: invalid mode → 400",
@@ -56,7 +50,6 @@ async function main() {
     (await status(issueReviewPost, { retrievalItemId: 999999 })) === 404,
   );
 
-  // ── POST /api/ielts/task ─────────────────────────────────────────────────
   check("ielts: malformed JSON → 400", (await status(ieltsTaskPost, "{bad")) === 400);
   check("ielts: non-integer taskId → 400", (await status(ieltsTaskPost, { taskId: "abc" })) === 400);
   check(
@@ -68,7 +61,6 @@ async function main() {
     (await status(ieltsTaskPost, { taskId: 999999, responses: {} })) === 404,
   );
 
-  // ── POST /api/ai/generation ──────────────────────────────────────────────
   check("generation: malformed JSON → 400", (await status(generationPost, "{bad")) === 400);
   check(
     "generation: sentence >2k → 400",

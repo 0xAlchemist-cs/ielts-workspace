@@ -1,4 +1,3 @@
-/* Exam-specific learning priorities — injected into AI task prompts. */
 
 export const IELTS_PROMPT = `Learning priorities:
 - IELTS band-relevant vocabulary and collocations across academic and general topics

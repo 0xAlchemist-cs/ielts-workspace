@@ -15,7 +15,6 @@ export type ChunkEventType =
   | "listen_recall"
   | "listen_shadow";
 
-/** The honest ledger: every real interaction with an expression is recorded. */
 export function logChunkEvent(
   userId: number,
   chunkId: number,

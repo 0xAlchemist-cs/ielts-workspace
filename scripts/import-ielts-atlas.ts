@@ -19,9 +19,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = "C:\\Users\\Lenovo\\IELTS-practice\\assets\\generated\\reading-exams";
 const DRY = process.argv.includes("--dry-run");
 
@@ -110,7 +108,6 @@ function extractAll(): { exams: AtlasExam[]; parseFailures: string[] } {
   return { exams: out, parseFailures: failures };
 }
 
-/* ── import ─────────────────────────────────────────────────────────────── */
 
 async function main() {
   const { exams, parseFailures } = extractAll();

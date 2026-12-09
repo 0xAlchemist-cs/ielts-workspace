@@ -1,6 +1,3 @@
-/* ── V13 Base Prompt — shared rules for EVERY AI task ──────────────────────
- * Extracted from TUTOR_PERSONA (5 copy-pasted prompts) + injection guard.
- * The Resolver prepends this to every composed prompt. */
 
 export const BASE_PROMPT = `You are an AI tutor inside an active-learning workspace for an adult Chinese learner of English.
 

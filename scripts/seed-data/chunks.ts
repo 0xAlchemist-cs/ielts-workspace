@@ -1,16 +1,15 @@
 export interface SeedChunk {
-  text: string; // canonical display form
+  text: string;
   pattern: string;
   meaningEn: string;
   meaningZh: string;
   examples: string[];
   register: "neutral" | "informal" | "academic" | "ielts";
-  sourceSlug: string; // content slug this chunk appears in
-  fromCorpus: string; // the sentence in the corpus where it appears (for Deep Processing)
+  sourceSlug: string;
+  fromCorpus: string;
 }
 
 export const seedChunks: SeedChunk[] = [
-  // ── remote-work ───────────────────────────────────────────────────────────
   {
     text: "it turns out (that)",
     pattern: "it turns out (that) + clause",
@@ -109,7 +108,6 @@ export const seedChunks: SeedChunk[] = [
     sourceSlug: "remote-work",
     fromCorpus: "When it comes to the future of work, one thing is clear: the office is no longer a building — it is a choice.",
   },
-  // ── habit-formation ───────────────────────────────────────────────────────
   {
     text: "put off doing",
     pattern: "put off + -ing",
@@ -166,7 +164,6 @@ export const seedChunks: SeedChunk[] = [
     sourceSlug: "habit-formation",
     fromCorpus: "There is no denying that changing habits takes time — on average, about two months of repetition.",
   },
-  // ── urban-gardens ─────────────────────────────────────────────────────────
   {
     text: "take up",
     pattern: "take up + noun (hobby, activity)",
@@ -237,7 +234,6 @@ export const seedChunks: SeedChunk[] = [
     sourceSlug: "urban-gardens",
     fromCorpus: "For people who grew up in cities, digging in the soil feels strange at first, but most get used to it surprisingly quickly.",
   },
-  // ── fast-fashion ──────────────────────────────────────────────────────────
   {
     text: "have an impact on",
     pattern: "have an impact on + noun",
@@ -294,7 +290,6 @@ export const seedChunks: SeedChunk[] = [
     sourceSlug: "fast-fashion",
     fromCorpus: "Fast fashion is a double-edged sword — it gave everyone access to style, but at a price that does not appear on the tag.",
   },
-  // ── sleep-memory ──────────────────────────────────────────────────────────
   {
     text: "keep up with",
     pattern: "keep up with + noun",
@@ -309,7 +304,6 @@ export const seedChunks: SeedChunk[] = [
     sourceSlug: "sleep-memory",
     fromCorpus: "The students who sleep are, quite literally, the ones who keep up.",
   },
-  // ── weekend-plans (listening) ─────────────────────────────────────────────
   {
     text: "I've been meaning to",
     pattern: "I've been meaning to + verb",
@@ -338,7 +332,6 @@ export const seedChunks: SeedChunk[] = [
     sourceSlug: "weekend-plans",
     fromCorpus: "I'm not sure. I was going to go camping, but the weather looks bad.",
   },
-  // ── wildlife-photographer (listening) ─────────────────────────────────────
   {
     text: "what matters is",
     pattern: "what matters is + noun / clause",
@@ -353,7 +346,6 @@ export const seedChunks: SeedChunk[] = [
     sourceSlug: "wildlife-photographer",
     fromCorpus: "What matters is knowing what the animal will do next.",
   },
-  // ── restaurant-booking (listening) ────────────────────────────────────────
   {
     text: "I was wondering if",
     pattern: "I was wondering if + clause",
@@ -396,7 +388,6 @@ export const seedChunks: SeedChunk[] = [
     sourceSlug: "restaurant-booking",
     fromCorpus: "I'll see what I can do, but I can't promise anything.",
   },
-  // ── sleep-memory ───────────────────────────────────────────────────────────
   {
     text: "stay up late",
     pattern: "stay up (late) + -ing / clause",
@@ -411,7 +402,6 @@ export const seedChunks: SeedChunk[] = [
     sourceSlug: "sleep-memory",
     fromCorpus: "Students often stay up late the night before an exam, believing that one more hour of study will help.",
   },
-  // ── sharing-economy ───────────────────────────────────────────────────────
   {
     text: "without a second thought",
     pattern: "do something without a second thought",

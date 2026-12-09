@@ -68,7 +68,6 @@ async function main() {
     return { chunkId: c.id, itemId: it.id };
   };
 
-  /* ── M1 · high strength, ZERO cross-context events → transfer null ── */
   const [u1] = await db.insert(users).values({ name: "__metrics_proxy__" }).returning({ id: users.id });
   await db.insert(learningProfiles).values({ userId: u1.id });
   await mkChunkItem(u1.id, "strong but untransferred", 85, "retention");
@@ -81,15 +80,12 @@ async function main() {
   check("M1: no successful retention check → retention null (not 100)",
     r1?.score == null, `score=${r1?.score}`);
 
-  /* ── M2 · verified transfer & retention via REAL evidence ── */
   const [u2] = await db.insert(users).values({ name: "__metrics_verified__" }).returning({ id: users.id });
   await db.insert(learningProfiles).values({ userId: u2.id });
   const cA = await mkChunkItem(u2.id, "transferred one", 80, "usage");
   const cB = await mkChunkItem(u2.id, "verified retained", 90, "retention");
-  const cC = await mkChunkItem(u2.id, "plain third", 40, "exposure");
-  // cross-context production event for cA (speaking context)
+  await mkChunkItem(u2.id, "plain third", 40, "exposure");
   await db.insert(chunkEvents).values({ userId: u2.id, chunkId: cA.chunkId, type: "speaking_use", detail: "used in speaking" });
-  // successful retention check across an interval for cB's retrieval item
   await db.insert(reviewHistory).values({
     retrievalItemId: cB.itemId, userId: u2.id, mode: "retention_check",
     prompt: "chunk", expected: "verified retained", userResponse: "verified retained",
@@ -106,7 +102,6 @@ async function main() {
     (t2?.evidence ?? "").includes("speaking_use") || (t2?.evidence ?? "").includes("ielts_use") || (t2?.evidence ?? "").includes("context"),
     t2?.evidence ?? "");
 
-  /* ── M3 · mock-only day → estimatedIelts null, not a fake band ── */
   const [u3] = await db.insert(users).values({ name: "__metrics_mock__" }).returning({ id: users.id });
   await db.insert(learningProfiles).values({ userId: u3.id });
   await db.insert(speakingAttempts).values({
@@ -135,7 +130,6 @@ async function main() {
   check("M4: one fluency grade does not score the entire skill or the exam",
     s4.speaking === null && s4.overall === null && s4.estimatedIelts === null);
 
-  /* ── M5 · historical snapshots are never rewritten ── */
   const oldDate = "2020-01-0";
   for (const day of [1, 2]) {
     await db.insert(learningSnapshots).values({

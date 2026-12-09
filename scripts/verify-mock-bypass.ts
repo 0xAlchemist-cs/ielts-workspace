@@ -1,20 +1,3 @@
-/* ── Step-01 regression: Mock scores must NOT become ability evidence ────────
- * Service-level red/green test for the Mock → Full Profile → Priority →
- * Trajectory bypass.
- *
- * Reproduces the real failure path: live AI unavailable → FallbackProvider
- * (mockProvider) returns isMock:true with heuristic pseudo-bands → the
- * writing/speaking routes persist `feedback` (carrying isMock at its TOP
- * LEVEL) plus `ieltsScores` (sub-scores) → those bands must never enter
- * computeFullProfile / computeMissionDecision / takeDailySnapshot.
- *
- * Runs on an ISOLATED database (data/test-fixtures/mock-bypass-test.db):
- * the production app.db is only ever opened READ-ONLY (schema DDL copy).
- * Every src/ import is dynamic and happens AFTER process.env.IELTS_DB_PATH
- * is set — never add a static import of ../src here, it would eagerly open
- * the default DB.
- *
- * Run: npx tsx scripts/verify-mock-bypass.ts   */
 
 import fs from "node:fs";
 import path from "node:path";
@@ -24,9 +7,6 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const ISO_DB = path.join(ROOT, "data", "test-fixtures", "mock-bypass-test.db");
 process.env.IELTS_DB_PATH = ISO_DB;
 
-// Fresh isolated DB: recreate the canonical schema by copying the DDL from the
-// default database (opened READ-ONLY — its bytes never change), the same
-// approach make-template-db.mjs uses. No subprocess, no writes to data/app.db.
 const DEFAULT_DB = path.join(ROOT, "data", "app.db");
 if (!fs.existsSync(DEFAULT_DB)) {
   console.error("data/app.db not found — run `npm run db:push` first (CI does this before verify:all).");
@@ -79,8 +59,6 @@ async function main() {
     const [u] = await db.insert(users).values({ name }).returning({ id: users.id });
     return u.id;
   };
-  // Persist exactly like /api/ai/writing|speaking do: feedback stays in the
-  // feedback column (isMock at top level), sub-scores in ieltsScores.
   const saveWrite = async (userId: number, feedback: object, scores: object) => {
     await db.insert(writingAttempts).values({
       userId, taskType: "task2", prompt: "Some IELTS Task 2 prompt",
@@ -99,7 +77,6 @@ async function main() {
   const realWrite = { taskResponse: 6.0, coherence: 6.0, lexical: 7.0, grammar: 6.0 };
   const realWrite2 = { taskResponse: 7.0, coherence: 6.0, lexical: 7.0, grammar: 5.0 };
 
-  /* ── Scenario A: live AI down → FallbackProvider(isMock:true) only ────── */
   const ua = await mkUser("__mock_bypass_a__");
   const mockWriteFb = await mockProvider.writing({
     prompt: "Some IELTS Task 2 prompt", text: "My essay is very like interesting and I want discuss about environment.", targetChunks: [],
@@ -135,9 +112,7 @@ async function main() {
   check("A: trajectory snapshot.writing is unknown, not a mock conversion",
     snapA.writing === null, `got ${snapA.writing}`);
 
-  /* ── Scenario B: real + mock mixed → only real samples count ──────────── */
   const ub = await mkUser("__mock_bypass_b__");
-  // insert real first (older), mock last (newest) — newest-mock must not win
   await saveSpeak(ub, { summary: "live graded", isMock: false }, realSpeak);
   await saveSpeak(ub, { summary: "live graded 2", isMock: false }, realSpeak2);
   await saveWrite(ub, { summary: "live graded", isMock: false }, realWrite);
@@ -162,7 +137,6 @@ async function main() {
   check("B: trajectory speaking score derived from REAL bands only",
     snapB.speaking === expectB, `got ${snapB.speaking}, want ${expectB}`);
 
-  /* ── Scenario C: zero evidence → null/building, no fabricated 0 or 100 ── */
   const uc = await mkUser("__mock_bypass_c__");
   const profC = await computeFullProfile(uc);
   check("C: speaking dims null with no attempts",
@@ -173,7 +147,6 @@ async function main() {
   const decC = await computeMissionDecision(uc);
   check("C: unknown ability evidence contributes no weakness factor", !decC.factors.some((f) => f.name === "Weakness"));
 
-  /* ── Scenario D: legacy mock rows (old shape) must not count either ───── */
   const ud = await mkUser("__mock_bypass_d__");
   await saveSpeak(ud, { overallEstimate: 5.5, isMock: true },
     { fluency: 5.0, grammar: 5.0, lexical: 5.0, overallEstimate: 5.5 });
@@ -185,7 +158,6 @@ async function main() {
   check("D: legacy mock writing row excluded from dims",
     profD.writing.filter((d) => typeof d.score === "number").length === 0);
 
-  /* ── Mock attempts are practice history: nothing may be deleted ───────── */
   const { eq } = await import("drizzle-orm");
   const speakA = await db.select().from(speakingAttempts).where(eq(speakingAttempts.userId, ua));
   const writeB = await db.select().from(writingAttempts).where(eq(writingAttempts.userId, ub));

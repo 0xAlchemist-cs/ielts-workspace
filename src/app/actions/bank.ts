@@ -1,7 +1,5 @@
 "use server";
 
-/* ── Personal bank: chunks, vocab, sentences, errors ── split from src/app/actions.ts (step-11); the original
- *  module re-exports these unchanged — UI call sites keep working. */
 
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/server/current-user";
@@ -15,7 +13,6 @@ import {
 } from "@/server/services/bank";
 import type { ErrorCategory } from "@/lib/types";
 
-// ── Immersion level (topbar quick switch) ──────────────────────────────────
 
 export async function saveCorpusChunkAction(chunkId: number): Promise<void> {
   const cu = await getCurrentUser();
@@ -73,5 +70,3 @@ export async function toggleErrorAction(errorId: number): Promise<void> {
   await toggleErrorStatus(cu.user.id, errorId);
   revalidatePath("/errors");
 }
-
-// ── Attempts (non-AI persistence; AI parts flow through API routes) ─────────

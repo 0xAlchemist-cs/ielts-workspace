@@ -34,18 +34,12 @@ export async function ensureWelcomeUser(): Promise<void> {
   }
 }
 
-/* Tour completion: create the user with quick-start defaults if this is a
- * truly fresh start, and mark the tour done in a long-lived cookie so the
- * homepage beginner branch retires itself. Server Action only (sets cookie). */
 export async function completeTourAction(): Promise<void> {
   await ensureWelcomeUser();
   const jar = await cookies();
   jar.set("tour_done", "1", { maxAge: 60 * 60 * 24 * 365, path: "/" });
 }
 
-/* Notice-step write: clone the corpus chunk into the learner's own bank and
- * surface the retrieval item the Retrieve step will answer. Reuses the exact
- * production path (dedup + retrieval item + understood event). */
 export async function saveWelcomeChunk(
   corpusChunkId: number,
 ): Promise<{ chunkId: number; retrievalItemId: number } | null> {

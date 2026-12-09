@@ -11,10 +11,6 @@ import { ExpressionAudio } from "@/components/expression-audio";
 
 export const dynamic = "force-dynamic";
 
-/* ── V16.5 Language Item — one saved item tells its own story:
- *    what it means → where you met it → your evidence → recent retrieval →
- *    next review. All fields are real rows (chunk + retrieval item + review
- *    history + source content); nothing is invented, no dictionary filler. */
 
 export default async function LanguageItemPage({ params }: { params: Promise<{ id: string }> }) {
   const cu = await requireUser();
@@ -71,7 +67,6 @@ export default async function LanguageItemPage({ params }: { params: Promise<{ i
       </div>
       {chunk.pattern && <p className="mt-1 font-mono text-[12.5px] text-ink-3">{chunk.pattern}</p>}
 
-      {/* What it means */}
       <section className="mt-6">
         <span className="t-section">
           <T en="What it means" zh="它是什么意思" />
@@ -82,7 +77,6 @@ export default async function LanguageItemPage({ params }: { params: Promise<{ i
         </p>
       </section>
 
-      {/* Where you met it */}
       {source.length > 0 && (
         <section className="mt-6">
           <span className="t-section">
@@ -97,7 +91,6 @@ export default async function LanguageItemPage({ params }: { params: Promise<{ i
         </section>
       )}
 
-      {/* Your evidence */}
       {item && (
         <section className="mt-6">
           <span className="t-section">
@@ -135,7 +128,6 @@ export default async function LanguageItemPage({ params }: { params: Promise<{ i
         </section>
       )}
 
-      {/* Recent retrieval */}
       {history.length > 0 && (
         <section className="mt-6">
           <span className="t-section">
@@ -157,7 +149,6 @@ export default async function LanguageItemPage({ params }: { params: Promise<{ i
         </section>
       )}
 
-      {/* Next review */}
       {item && (
         <section className="mt-6">
           <span className="t-section">

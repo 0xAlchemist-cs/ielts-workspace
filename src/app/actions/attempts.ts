@@ -1,7 +1,5 @@
 "use server";
 
-/* ── Writing/speaking attempt persistence ── split from src/app/actions.ts (step-11); the original
- *  module re-exports these unchanged — UI call sites keep working. */
 
 import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
@@ -10,7 +8,6 @@ import { writingAttempts, speakingAttempts } from "@/db/schema";
 import { getCurrentUser } from "@/server/current-user";
 import { recordEvent } from "@/server/services/progress";
 
-// ── Immersion level (topbar quick switch) ──────────────────────────────────
 
 export async function saveWritingAction(input: {
   taskType: string;
@@ -43,8 +40,6 @@ export async function saveWritingAction(input: {
 export async function saveWritingRevisionAction(attemptId: number, revision: string): Promise<void> {
   const cu = await getCurrentUser();
   if (!cu) return;
-  // attemptId alone would find ANY goal's row — scope to the current user so
-  // a revision can never cross into another exam profile's attempt
   await db
     .update(writingAttempts)
     .set({ revisionText: revision })
@@ -83,4 +78,3 @@ export async function saveSpeakingAction(input: {
   revalidatePath("/ielts");
   return row.id;
 }
-// (upsertConfig moved to ./ai-settings.ts with its callers in step-11)

@@ -30,12 +30,10 @@ export async function POST(req: Request) {
     return badRequest(body == null ? "invalid JSON body" : "prompt and text required (≤ 4000 / 40000 chars)");
   }
 
-  // ── Resolve target chunks: either explicit IDs, or auto-select from engine ─
   const targetChunkIdsBody = Array.isArray(body?.targetChunkIds) ? body.targetChunkIds : [];
   const isRewrite = body?.isRewrite === true;
   let targetChunkIds = targetChunkIdsBody;
   if (targetChunkIds.length === 0 && !isRewrite) {
-    // Retrieval Engine picks items due for writing activation
     const dueItems = await db
       .select()
       .from(retrievalItems)
@@ -56,13 +54,8 @@ export async function POST(req: Request) {
   const myChunks = targetChunkRows.filter((c) => targetChunkIds.includes(c.id));
   const targetChunks = myChunks.map((c) => c.text);
 
-  // ── AI evaluation ─────────────────────────────────────────────────────────
   const feedback = await getProvider().writing({ prompt, text, targetChunks });
 
-  // ── LanguageItem detection & state advancement ────────────────────────────
-  // Error quotes for usage grading — same authenticity gate as the Error Bank
-  // below: a real quote from the essay AND a genuinely-wrong kind (register/
-  // style notes are preferences, not mistakes).
   const errorQuotes = (feedback.rewriteTasks ?? [])
     .filter((t) => t.original && text.includes(t.original) && (!t.kind || t.kind === "error"))
     .map((t) => t.original as string);
@@ -86,13 +79,8 @@ export async function POST(req: Request) {
     }));
   }
 
-  // Advance learning states for used chunks (writing context)
   const context: ModuleContext = "writing";
   for (const chunkId of usedChunkIds) {
-    // Grade the usage FIRST: only a verified-clean production (quality 5)
-    // becomes activation evidence. A chunk produced inside an AI-flagged
-    // erroneous span still advances usage stats below, but never logs
-    // ielts_use or activates the chunk (round-2 fix).
     const chunkText = myChunks.find((mc) => mc.id === chunkId)?.text ?? "";
     const usage = gradeChunkUsage(chunkText, text, errorQuotes);
     if (usage === 5) {
@@ -100,7 +88,6 @@ export async function POST(req: Request) {
       await markChunkActivated(userId, chunkId);
     }
 
-    // Advance the learning state
     const [item] = await db
       .select()
       .from(retrievalItems)
@@ -117,10 +104,6 @@ export async function POST(req: Request) {
         state: "exposure", achievedAt: {}, contexts: [],
         productionHits: 0, productionMisses: 0, contextualHits: 0, contextualMisses: 0,
       };
-      // Writing production is production evidence: advance with the format
-      // actually exercised (production → usage), never a decideFormat()
-      // guess — decideFormat(usage)=context_transfer used to leap a chunk
-      // straight to "transfer" just for being used in an essay (step-02).
       const format = formatForServedMode("chunk", "production");
       const newLs = advanceState(ls, format, usage, context);
       const strength = holisticStrength(newLs);
@@ -135,14 +118,8 @@ export async function POST(req: Request) {
     }
   }
 
-  // ── Error Bank auto-integration ───────────────────────────────────────────
-  // Only bank tasks whose "original" is a real quote from the essay — this
-  // gates out mock template rows (statistics like "average sentence length:
-  // …", "You didn't use: …") and any hallucinated live quote alike.
   for (const task of (feedback.rewriteTasks ?? []).slice(0, 6)) {
     if (!task.original || !text.includes(task.original)) continue;
-    // register/style/ambiguity notes are feedback, not mistakes — keep them
-    // out of the error bank (only genuinely-wrong items become revenge items)
     if (task.kind && task.kind !== "error") continue;
     const p = task.problem.toLowerCase();
     const category: ErrorCategory = p.includes("chinese")

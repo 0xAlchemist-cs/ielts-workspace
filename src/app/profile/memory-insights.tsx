@@ -7,11 +7,6 @@ import type { Insight, LearningMemory } from "@/server/services/learning-memory"
 
 export type { Insight, LearningMemory };
 
-/* ── Learning Memory insights (V15: merged from the standalone /memory page
- *    into Progress) — "what the system has learned about you", human-first.
- *    Every claim opens into Why? → real evidence rows. No scores, no engine
- *    words, no fabricated insights. The learning-memory service also feeds
- *    the planner — this UI is its visible half. */
 
 function InsightCard({ insight }: { insight: Insight }) {
   const [open, setOpen] = useState<"closed" | "why" | "evidence">("closed");

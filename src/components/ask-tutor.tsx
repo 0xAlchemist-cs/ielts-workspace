@@ -5,9 +5,6 @@ import { Badge, MockBadge, btn, inputCls } from "@/components/ui";
 import { Drawer } from "@/components/motion";
 import { T, useBilingual } from "@/components/i18n";
 
-/* ── Ask Tutor — floating AI coach available from any page ────────────────
- * Reads user's learning context, explains at their level, connects
- * every explanation to a practice opportunity. */
 
 type TutorMode = "explain" | "coach" | "correct" | "compare" | "practice" | "ielts";
 
@@ -56,7 +53,7 @@ export function AskTutor({
       prevInitial.current = initialQuestion;
       submitRef.current(initialQuestion, mode);
     }
-  }, [open, initialQuestion]);
+  }, [open, initialQuestion, mode]);
 
   const submit = (q?: string, m?: TutorMode) => {
     const text = (q ?? question).trim();
@@ -93,7 +90,6 @@ export function AskTutor({
       width="max-w-2xl"
     >
       <div className="space-y-4">
-        {/* Mode selector */}
         <div className="flex flex-wrap gap-1.5">
           {MODE_OPTIONS.map((m) => (
             <button
@@ -108,7 +104,6 @@ export function AskTutor({
           ))}
         </div>
 
-        {/* Question input */}
         <div className="flex gap-2">
           <input
             ref={inputRef}
@@ -124,7 +119,6 @@ export function AskTutor({
           </button>
         </div>
 
-        {/* Result */}
         {result && (
           <div className="enter space-y-3">
             <div className="flex items-center gap-2">
@@ -136,7 +130,6 @@ export function AskTutor({
               {result.reply}
             </div>
 
-            {/* Action buttons */}
             {result.suggestedPractice && (
               <div className="rounded-xl bg-accent/[0.05] px-4 py-3">
                 <div className="text-[10.5px] font-semibold uppercase text-accent-text">
@@ -163,7 +156,6 @@ export function AskTutor({
           </div>
         )}
 
-        {/* Recent conversation */}
         {history.length > 2 && (
           <div className="border-t border-black/[0.06] pt-3">
             <div className="mb-2 text-[10.5px] font-semibold uppercase text-ink-3">Recent</div>

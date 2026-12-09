@@ -8,30 +8,19 @@ import { buildReadiness } from "./readiness";
 import type { LearningSnapshot } from "@/lib/types";
 import { plural } from "@/lib/plural";
 
-/* ── Tutor Context Builder ─────────────────────────────────────────────────
- * Assembles ONLY the data relevant to the user's current question.
- * Never sends full history — compressed, targeted, cost-controlled. */
 
 export interface TutorContext {
-  /** user profile snapshot (compact) */
   cefr: string;
   ieltsTarget: number | null;
   immersionLevel: number;
-  /** relevant errors from Error Bank */
   relevantErrors: { wrongForm: string; correctForm: string; category: string; occurrenceCount: number; explanation: string }[];
-  /** relevant LanguageItems (chunks the user has that match the query) */
   relevantChunks: { text: string; meaningEn: string; strength: number; state: string }[];
-  /** recent retrieval performance (last 7 days, compact) */
   recentAccuracy: number | null;
   recentAttempts: number;
-  /** active learning state (compact) */
   activeItems: number;
   retentionScore: number;
-  /** latest trajectory snapshot (compact) */
   lastSnapshot: Pick<LearningSnapshot, "listening" | "reading" | "speaking" | "writing"> | null;
-  /** IELTS readiness (compact) */
   ieltsBands: Record<string, number | null>;
-  /** tutor insights from past conversations */
   insights: string[];
 }
 
@@ -42,18 +31,14 @@ export async function buildTutorContext(
   const queryLower = query.toLowerCase();
   const week = Date.now() - 7 * 86_400_000;
 
-  // Extract key words from query for matching
   const queryWords = queryLower.replace(/[^a-z\s]/g, "").split(/\s+/).filter((w) => w.length > 2);
 
-  // ── Profile (single row) ─────────────────────────────────────────────────
   const [user] = await db
     .select({ exam: users.examProfile, cefr: learningProfiles.cefr, immersionLevel: learningProfiles.immersionLevel })
     .from(users).leftJoin(learningProfiles, eq(learningProfiles.userId, users.id))
     .where(eq(users.id, userId))
     .limit(1);
 
-  // ── Relevant errors: match query words against the live error bank ──────
-  // (improving/stable mistakes are not resolved yet — the tutor should know)
   const allErrors = await db
     .select()
     .from(errors)
@@ -75,7 +60,6 @@ export async function buildTutorContext(
       explanation: e.explanation.slice(0, 150),
     }));
 
-  // ── Relevant chunks: match query words against user's chunk bank ────────
   const userChunks = await db
     .select()
     .from(chunks)
@@ -96,7 +80,6 @@ export async function buildTutorContext(
       state: "active",
     }));
 
-  // ── Recent retrieval performance ────────────────────────────────────────
   const [reviewStats] = await db
     .select({
       total: sql<number>`count(*)`,
@@ -108,7 +91,6 @@ export async function buildTutorContext(
   const recentAttempts = reviewStats?.total ?? 0;
   const recentAccuracy = recentAttempts ? Math.round(((reviewStats.correct ?? 0) / recentAttempts) * 100) : null;
 
-  // ── Active items + retention ────────────────────────────────────────────
   const [itemStats] = await db
     .select({
       total: sql<number>`count(*)`,
@@ -117,7 +99,6 @@ export async function buildTutorContext(
     .from(retrievalItems)
     .where(eq(retrievalItems.userId, userId));
 
-  // ── Latest trajectory snapshot ──────────────────────────────────────────
   const [snap] = await db
     .select({ snapshot: learningSnapshots.snapshot })
     .from(learningSnapshots)
@@ -130,7 +111,6 @@ export async function buildTutorContext(
   const readiness = await buildReadiness(userId, user.exam);
   const ieltsBands = Object.fromEntries(readiness.skills.flatMap((s) => s.meanBand === null ? [] : [[s.skill, s.meanBand]]));
 
-  // ── Tutor insights from past conversations ──────────────────────────────
   const insightRows = await db
     .select({ detail: chunkEvents.detail })
     .from(chunkEvents)
@@ -155,7 +135,6 @@ export async function buildTutorContext(
   };
 }
 
-/** Compress context into a concise system prompt string for the AI. */
 export function contextToPrompt(ctx: TutorContext): string {
   const parts: string[] = [];
 

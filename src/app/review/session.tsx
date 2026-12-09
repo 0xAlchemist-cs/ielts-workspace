@@ -42,7 +42,6 @@ type QueueState =
 
 type SessionMode = "quick" | "standard" | "deep";
 
-/* Instruction labels — secondary captions, never shouting */
 const MODE_LABEL: Record<string, { en: string; zh: string; zhOnly?: string; enImmersion?: string }> = {
   production: { en: "Produce from Chinese", zh: "看中文，产出英文", enImmersion: "Produce from context" },
   cued_recall: { en: "Recall the word", zh: "回忆这个词" },
@@ -53,7 +52,6 @@ const MODE_LABEL: Record<string, { en: string; zh: string; zhOnly?: string; enIm
   retention_check: { en: "Do you still remember this?", zh: "你还记得它吗？" },
 };
 
-/* why this item is here — learner words, never engine categories */
 const CATEGORY_TEXT: Record<string, { en: string; zh: string }> = {
   overdue: { en: "needs practice", zh: "该练了" },
   weak_retrieval: { en: "often forgotten", zh: "经常忘" },
@@ -63,8 +61,6 @@ const CATEGORY_TEXT: Record<string, { en: string; zh: string }> = {
   new_item: { en: "new", zh: "新学" },
 };
 
-/** V15.2: composition line wording — sources read as plain counts, never as
- *  parallel entries the learner has to choose between. */
 const CATEGORY_QUIET: Record<string, { en: string; zh: string }> = {
   overdue: { en: "due", zh: "到期" },
   weak_retrieval: { en: "weak", zh: "薄弱" },
@@ -75,10 +71,8 @@ const CATEGORY_QUIET: Record<string, { en: string; zh: string }> = {
 };
 
 export function ReviewSession({
-  overdueCount, atRiskCount, tomorrow,
+  atRiskCount, tomorrow,
 }: {
-  accuracy30d: number | null;
-  overdueCount: number;
   atRiskCount: number;
   tomorrow?: {
     successCount: number;
@@ -155,7 +149,6 @@ export function ReviewSession({
   };
 
   const modeLabel = (m: string) => {
-    // Error items are English fix-it tasks — the Chinese-prompt label lies.
     if (current?.itemType === "error" && (m === "production" || m === "cloze")) {
       return bilingual ? "Fix the English · 纠错产出" : "Fix the English";
     }
@@ -167,7 +160,6 @@ export function ReviewSession({
 
   return (
     <div className="shell-wide">
-      {/* ── Header ─────────────────────────────────────────────────────────── */}
       <header>
         <h1 className="text-display">
           <T en="Review" zh="复习" />
@@ -177,7 +169,6 @@ export function ReviewSession({
         </p>
       </header>
 
-      {/* ── Summary — one quiet line, no chips ─────────────────────────────── */}
       {ready && ready.queue.length > 0 && idx === 0 && !result && (
         <p className="mt-8 text-[12.5px] text-ink-3">
           <T en={plural(ready.queue.length, "item")} zh={`${ready.queue.length} 项`} /> · ~{ready.estMinutes} min
@@ -187,8 +178,6 @@ export function ReviewSession({
               <T en={`${plural(atRiskCount, "item")} needs attention`} zh={`${atRiskCount} 项需要关注`} />
             </span>
           )}
-          {/* V15.2: where the queue came from — one composition line, the
-           * system decides the order; the learner never picks a source */}
           {Object.keys(ready.categories).length > 0 && (
             <span className="ml-1 text-ink-3/80">
               {" · "}
@@ -205,8 +194,6 @@ export function ReviewSession({
           onRetry={() => load(mode, true)} />
       )}
 
-      {/* ── Session options — folded away: modes and error revenge never
-       * compete with the item on screen ──────────────────────────────────── */}
       <div className="mt-5">
         <button
           type="button"
@@ -219,8 +206,6 @@ export function ReviewSession({
         </button>
         {optionsOpen && (
           <fieldset disabled={submitting} className="enter mt-3 flex flex-wrap items-center gap-3">
-            {/* V15.2: duration presets over the SAME canonical queue — errors,
-             * forgetting and retention mix in naturally; no parallel entries */}
             <Segmented<SessionMode>
               value={mode}
               onChange={(m) => { setMode(m); load(m); }}
@@ -234,7 +219,6 @@ export function ReviewSession({
         )}
       </div>
 
-      {/* ── Finished ───────────────────────────────────────────────────────── */}
       {finished && (
         <div className="mt-12">
           <p className="text-[20px] font-semibold tracking-[-0.015em] text-ink">
@@ -246,7 +230,6 @@ export function ReviewSession({
               zh="当前没有到期项。新的学习不会被复习积压挤掉。"
             />
           </p>
-          {/* V10: end-of-session evidence — scheduled + tomorrow, human words */}
           {sessionStats.done > 0 && (
             <div className="enter mt-5 rounded-xl bg-surface-2 px-5 py-4">
               <p className="text-[13px] font-medium text-ink">
@@ -270,10 +253,8 @@ export function ReviewSession({
         </div>
       )}
 
-      {/* ── Language item — the one elevated surface ───────────────────────── */}
       {ready && current && (
         <div className="enter card-specular mt-10 rounded-card bg-surface px-6 py-8 sm:px-10 sm:py-10">
-          {/* position */}
           <div className="flex items-center gap-3">
             <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-surface-2">
               <div
@@ -284,7 +265,6 @@ export function ReviewSession({
             <span className="shrink-0 text-[12px] tabular-nums text-ink-3">{idx + 1} / {ready.queue.length}</span>
           </div>
 
-          {/* instruction — a secondary caption, bilingual aware */}
           <p className="mt-8 text-[12px] text-ink-3">
             {current.category && CATEGORY_TEXT[current.category] && (
               <>{CATEGORY_TEXT[current.category].en}{bilingual ? ` · ${CATEGORY_TEXT[current.category].zh}` : ""} — </>
@@ -300,7 +280,6 @@ export function ReviewSession({
             </p>
           )}
 
-          {/* prompt */}
           <div className="mt-5">
             {current.clozePrompt ? (
               <div className="flex items-start justify-between gap-4">
@@ -318,7 +297,6 @@ export function ReviewSession({
             )}
           </div>
 
-          {/* ── Input ──────────────────────────────────────────────────────── */}
           {!result ? (
             <div className="mt-9">
               {current.options && current.options.length >= 2 ? (
@@ -362,7 +340,6 @@ export function ReviewSession({
               </div>
             </div>
           ) : (
-            /* ── Result ────────────────────────────────────────────────────── */
             <div className="enter mt-9 space-y-6">
               <div>
                 <div className="flex items-center gap-2.5">
@@ -393,7 +370,6 @@ export function ReviewSession({
                 )}
               </div>
 
-              {/* teach panel */}
               {result.quality < 5 && current.teach && (
                 <div className="enter rounded-xl bg-surface-2 px-5 py-4">
                   <p className="text-[12px] font-medium uppercase tracking-[0.07em] text-ink-3">
@@ -416,7 +392,6 @@ export function ReviewSession({
                       <T en="Try again now" zh="立刻再试一次" />
                     </button>
                   )}
-                  {/* V15.1: error items get a targeted two-stage practice entry */}
                   {current.itemType === "error" && current.sourceId != null && (
                     <a href={`/practice/${current.sourceId}`} className={`${btn.ghost} ml-2 mt-3 px-3 py-1.5 text-[12px]`}>
                       <T en="Practice in new contexts →" zh="换语境重新练习 →" />

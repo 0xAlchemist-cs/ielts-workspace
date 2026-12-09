@@ -6,20 +6,18 @@ import { OpenAICompatProvider } from "@/lib/ai/providers/openai-compat";
 import type {
   DrillSet,
   ParaphraseFeedback,
-  RetrievalGrade,
   SentenceAnalysis,
   SpeakingFeedback,
   TutorReply,
   WordAnalysis,
   WritingFeedback,
 } from "@/lib/types";
-import { mockDrills } from "@/lib/ai/mock-drills";
 
 /** Live provider with automatic mock fallback: config errors, network errors
  *  and schema mismatches all degrade gracefully to offline behaviour. */
 class FallbackProvider implements AIProvider {
   readonly name = "fallback(openai-compat→mock)";
-  readonly isMock = false; // intends live; individual results carry isMock
+  readonly isMock = false;
 
   constructor(private live: OpenAICompatProvider) {}
 
@@ -36,14 +34,11 @@ class FallbackProvider implements AIProvider {
   word(i: Parameters<AIProvider["word"]>[0]): Promise<WordAnalysis> {
     return this.run(() => this.live.word(i), () => mockProvider.word(i));
   }
-  drills(i: Parameters<NonNullable<AIProvider["drills"]>>[0]): Promise<DrillSet> {
-    return this.run(() => this.live.drills!(i), () => Promise.resolve(mockDrills(i)));
+  drills(i: Parameters<AIProvider["drills"]>[0]): Promise<DrillSet> {
+    return this.run(() => this.live.drills(i), () => mockProvider.drills(i));
   }
   sentence(i: Parameters<AIProvider["sentence"]>[0]): Promise<SentenceAnalysis> {
     return this.run(() => this.live.sentence(i), () => mockProvider.sentence(i));
-  }
-  retrieval(i: Parameters<AIProvider["retrieval"]>[0]): Promise<RetrievalGrade> {
-    return this.run(() => this.live.retrieval(i), () => mockProvider.retrieval(i));
   }
   speaking(i: Parameters<AIProvider["speaking"]>[0]): Promise<SpeakingFeedback> {
     return this.run(() => this.live.speaking(i), () => mockProvider.speaking(i));
@@ -57,30 +52,27 @@ class FallbackProvider implements AIProvider {
   tutor(i: Parameters<AIProvider["tutor"]>[0]): Promise<TutorReply> {
     return this.run(() => this.live.tutor(i), () => mockProvider.tutor(i));
   }
-  classifyContentLevel(i: Parameters<NonNullable<AIProvider["classifyContentLevel"]>>[0]) {
+  classifyContentLevel(i: Parameters<AIProvider["classifyContentLevel"]>[0]) {
     return this.run(
-      () => this.live.classifyContentLevel!(i),
-      () => mockProvider.classifyContentLevel!(i),
+      () => this.live.classifyContentLevel(i),
+      () => mockProvider.classifyContentLevel(i),
     );
   }
-  cetWritingFeedback(i: Parameters<NonNullable<AIProvider["cetWritingFeedback"]>>[0]) {
+  cetWritingFeedback(i: Parameters<AIProvider["cetWritingFeedback"]>[0]) {
     return this.run(
-      () => this.live.cetWritingFeedback!(i),
-      () => mockProvider.cetWritingFeedback!(i),
+      () => this.live.cetWritingFeedback(i),
+      () => mockProvider.cetWritingFeedback(i),
     );
   }
 }
 
-// ── Provider config: Settings-saved (DB) first, .env.local fallback ─────────
 // better-sqlite3 is synchronous, so config stays readable from the original
-// sync getProvider()/isLiveConfigured() call sites — no consumer changes.
-// The result is cached per server process and invalidated on Settings save.
 
 export type AIProviderConfig = { baseUrl: string; apiKey: string; model: string };
 
 const DEFAULT_MODEL = "glm-4.6";
 
-let cachedConfig: AIProviderConfig | null | undefined; // undefined = not loaded yet
+let cachedConfig: AIProviderConfig | null | undefined;
 
 export function invalidateAIConfigCache(): void {
   cachedConfig = undefined;
@@ -118,7 +110,6 @@ export function loadAIProviderConfig(): AIProviderConfig | null {
   return cachedConfig;
 }
 
-/** For UI status display — NEVER exposes the key, only a short mask. */
 export function getAIProviderStatus(): {
   live: boolean;
   baseUrl?: string;
@@ -153,7 +144,6 @@ export function isLiveConfigured(): boolean {
   return loadAIProviderConfig() != null;
 }
 
-/** Provider selection: live when configured, mock otherwise. */
 export function getProvider(): AIProvider {
   const config = loadAIProviderConfig();
   if (config) {

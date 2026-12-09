@@ -1,28 +1,3 @@
-/* ── Step-09 regression: one decision owner per daily-mission concern ───────
- *
- * Decision boundary map (as-built, locked by this suite):
- *   Priority Engine  → primarySkill (weakest-link map + diversity rotation
- *                      + plateau/acceleration notes) and overall urgency
- *                      (6 weighted factors → recommendedLength quick/
- *                      standard/deep). Never picks review items (step-03).
- *   Readiness topGap → may OVERRIDE primarySkill when an evidence-backed
- *                      exam gap exists (V12.1 product rule, unchanged) and
- *                      says so in planWhy.
- *   Planner          → time budget + reviewCount + rescue mode (memory
- *                      pressure). Rescue is a DEFAULT for hands-off days.
- *   Mission          → lite resolution (manual override > planner rescue >
- *                      dailyMinutes ≤ 20 > recommendedLength quick) and
- *                      assembly/persistence.
- *   SessionPlan      → presentation only.
- *
- * The red case: an EXPLICIT manual full request was silently overridden by
- * the planner's rescue default — the only place where a default beat an
- * explicit user intent. Fixed: manual override wins over rescue; rescue
- * keeps applying when the caller passes nothing (backward compatible).
- *
- * Runs on an ISOLATED database; production app.db only opened READ-ONLY.
- *
- * Run: npx tsx scripts/verify-decision-boundaries.ts   */
 
 import fs from "node:fs";
 import path from "node:path";
@@ -87,9 +62,7 @@ async function main() {
     return u.id;
   };
 
-  /* ── D1 · explicit manual FULL beats the planner rescue default (red) ── */
   const rescueUser = await mkUser("__dec_rescue__", 45);
-  // last study 4 days ago → planner rescue
   await db.insert(reviewHistory).values({
     retrievalItemId: 1, userId: rescueUser, mode: "production",
     prompt: "chunk", expected: "x", userResponse: "x", correct: 1, quality: 5,
@@ -103,7 +76,6 @@ async function main() {
     (manualFull.plan as { lite?: boolean }).lite === false,
     `lite=${(manualFull.plan as { lite?: boolean }).lite}`);
 
-  /* ── D2 · hands-off + rescue still defaults to lite (compat) ── */
   const handsOff = await mkUser("__dec_hands_off__", 45);
   await db.insert(reviewHistory).values({
     retrievalItemId: 1, userId: handsOff, mode: "production",
@@ -115,7 +87,6 @@ async function main() {
     (autoRescue.plan as { lite?: boolean }).lite === true,
     `lite=${(autoRescue.plan as { lite?: boolean }).lite}`);
 
-  /* ── D3 · lite ladder: minutes ≤20 → lite; larger → full (defaults) ── */
   const shortUser = await mkUser("__dec_15min__", 15);
   const m15 = await generateTodayMission(shortUser);
   check("D3: 15-min learner defaults to lite", (m15.plan as { lite?: boolean }).lite === true);
@@ -126,7 +97,6 @@ async function main() {
   const m45 = await generateTodayMission(longUser);
   check("D3: 45-min learner defaults to full", (m45.plan as { lite?: boolean }).lite === false);
 
-  /* ── D4 · budget is the planner's call: minutes map to reviewCount ── */
   for (const [mins, expectAtLeast] of [[15, 3], [30, 10], [45, 20]] as const) {
     const b = allocateBudget(mins, { dueCount: 0, atRiskCount: 0, recentFailures: 0, daysSinceLastStudy: null });
     check(`D4: ${mins}-min budget caps reviewCount sanely (≥${expectAtLeast}, ≤24)`,
@@ -137,7 +107,6 @@ async function main() {
     ["review-heavy", "rescue"].includes(heavy.mode) && heavy.reviewCount >= 20,
     `mode=${heavy.mode} reviewCount=${heavy.reviewCount}`);
 
-  /* ── D5 · no ability evidence → engine stays neutral (locked since 01) ── */
   const fresh = await mkUser("__dec_fresh__", 45);
   const decision = await computeMissionDecision(fresh);
   check("D5: fresh learner — no fictitious weakness factor",
@@ -147,7 +116,6 @@ async function main() {
   check("D5: decision carries an explainable headline",
     (decision.rationale.headline ?? "").length > 0);
 
-  /* ── D6 · Readiness topGap overrides the engine's skill (V12.1, locked) ── */
   const gapUser = await mkUser("__dec_gap__", 45);
   const { setTargetBand } = await import("../src/server/services/readiness");
   await setTargetBand(gapUser, 7);
@@ -164,7 +132,6 @@ async function main() {
     gapPlan.rationale?.primaryFocus?.skill === "writing" && gapPlan.rationale.primaryFocus.score === 56,
     JSON.stringify(gapPlan.rationale?.primaryFocus));
 
-  /* ── D7 · mission assembly: one row, reviewCount-capped batch ── */
   const rows = await db.select().from(dailyMissions).where(eq(dailyMissions.userId, gapUser));
   check("D7: exactly one mission per user-day", rows.length === 1 && rows[0].date === todayKey());
 

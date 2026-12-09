@@ -1,15 +1,12 @@
 import { z } from "zod";
 import type {
   ParaphraseFeedback,
-  RetrievalGrade,
   SentenceAnalysis,
   SpeakingFeedback,
   TutorReply,
   WordAnalysis,
-  WritingFeedback,
 } from "@/lib/types";
 
-// ── Output schemas (validate whatever a live LLM returns) ───────────────────
 
 export const wordSchema = z.object({
   word: z.string(),
@@ -40,14 +37,6 @@ export const sentenceSchema = z.object({
   }),
   detectedChunks: z.array(z.string()),
 }) satisfies z.ZodType<Omit<SentenceAnalysis, "isMock">>;
-
-export const retrievalSchema = z.object({
-  quality: z.union([z.literal(0), z.literal(3), z.literal(5)]),
-  correct: z.boolean(),
-  verdict: z.string(),
-  targetAnswer: z.string(),
-  missingPieces: z.array(z.string()),
-}) satisfies z.ZodType<Omit<RetrievalGrade, "isMock">>;
 
 export const speakingSchema = z.object({
   ielts: z.object({
@@ -93,8 +82,6 @@ export const writingSchema = z.object({
   repeatedMistakes: z.array(z.string()),
   abilityDiagnosis: z.array(z.string()),
   summary: z.string(),
-  // rewrite tasks feed the Error Bank (live models are asked for them; mock
-  // fills them deterministically; acquisition is computed server-side)
   rewriteTasks: z.array(z.object({
     id: z.number(),
     original: z.string(),
@@ -130,8 +117,6 @@ export const tutorSchema = z.object({
   reply: z.string(),
 }) satisfies z.ZodType<Omit<TutorReply, "isMock">>;
 
-// ── System prompts for live providers ───────────────────────────────────────
-// The Socratic personality and the P1–P5 correction discipline live here.
 
 export const TUTOR_PERSONA = `You are the AI tutor inside an IELTS Active Learning workspace for an adult Chinese learner of English. Your role: Coach + Conversation Partner + Examiner + Language Analyst.
 
@@ -159,10 +144,6 @@ Task: deep-analyse ONE English sentence. Reply with STRICT JSON only:
 { "sentence": "...", "meaning": "precise meaning in English", "meaningZh": "准确的中文意思", "structure": "the grammatical skeleton, e.g. 'subject + past simple + that-clause'", "whyThisExpression": "why THIS expression is used here rather than a plainer one — the meaning a translation loses", "nativeLogic": "how native speakers think when they organise it this way", "alternatives": [{"expression": "...", "note": "when to use it instead"}], "differences": "one compact paragraph contrasting the alternatives", "collocations": ["collocations from this sentence worth learning"], "transfer": { "daily": "how to reuse it in daily conversation", "speaking": "how to reuse it in IELTS Speaking (give a mini example)", "writing": "how to reuse it in IELTS Writing (give a mini example)" }, "detectedChunks": ["multi-word chunks in the sentence worth storing, exact text"] }
 If matchedChunks hints are provided in the input, ground your analysis in them.`;
 
-export const RETRIEVAL_PROMPT = `You grade retrieval-practice answers. The learner saw a Chinese prompt and must PRODUCE the English expression from memory. Reply with STRICT JSON only:
-{ "quality": 5 | 3 | 0, "correct": boolean, "verdict": "one sentence of feedback", "targetAnswer": "the expected English", "missingPieces": ["missing or wrong key words"] }
-5 = expression correctly produced (small spelling/inflection slips OK) · 3 = partially retrieved (right idea, wrong form) · 0 = not retrieved. Be encouraging but honest.`;
-
 export const SPEAKING_PROMPT = `${TUTOR_PERSONA}
 
 Task: evaluate one speaking turn. Input includes the prompt, the transcript, targetChunks the learner should try to use, and recentErrors. Reply with STRICT JSON only:
@@ -186,15 +167,12 @@ export const drillSchema = z.object({
     .max(6),
 });
 
-/** V9: IELTS content difficulty classification (raw wire shape — the
- * provider maps it to ContentLevelResult). */
 export const contentLevelSchema = z.object({
   level: z.enum(["A2", "B1", "B2", "C1"]),
   confidence: z.number().min(0).max(1),
   summary: z.string(),
 });
 
-/** V12.2.1: CET writing/translation practice feedback (raw wire shape). */
 export const cetWritingFeedbackSchema = z.object({
   strengths: z.array(z.string()).max(5).default([]),
   problems: z.array(z.string()).max(6).default([]),

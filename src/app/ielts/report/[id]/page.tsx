@@ -7,12 +7,6 @@ import { IeltsReportView } from "./view";
 
 export const dynamic = "force-dynamic";
 
-/* ── External reading report — an imported IELTSCB attempt with official
- *    explanations, evidence and synonym mapping. The learner answers on the
- *    external site; this page is where the misses become visible.
- *    V14.1: attempt history across re-tests of the same passage (same task,
- *    different tid) + cross-attempt 掌握/持续错误 analysis. Question rows are
- *    static source data; attempts are user behaviour and never overwritten. */
 
 interface ExplanationPayload {
   examId?: string;
@@ -41,7 +35,7 @@ interface AttemptProgressRow {
   incorrect: number;
   score: number | null;
   durationSeconds: number | null;
-  perQuestion: Record<number, boolean>; // question number → correct?
+  perQuestion: Record<number, boolean>;
 }
 
 export default async function ReportPage({ params }: { params: Promise<{ id: string }> }) {
@@ -75,7 +69,6 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
   const subSkills = (attempt.subSkillResults ?? []) as { skill: string; correct: boolean; note: string }[];
   const explanations = (task.explanations ?? null) as ExplanationPayload | null;
 
-  /* ── attempt history: same test (task), every imported session ─────────── */
   const history = await db
     .select()
     .from(ieltsAttempts)
@@ -100,8 +93,6 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
     };
   });
 
-  // cross-attempt analysis (needs ≥2 attempts): 持续错误 = wrong in every
-  // attempt that graded it; 已掌握 = wrong earlier + correct in the latest
   const persistentWrong: number[] = [];
   const mastered: number[] = [];
   if (attemptsProgress.length >= 2) {
@@ -115,9 +106,6 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
     }
   }
 
-  /* review candidates: which synonym pairs from this import are already in
-     the Error Bank (→ the existing review queue picks them up). V15.1: also
-     carry the error id so each wrong question can deep-link into practice. */
   const bankedRows = await db
     .select({ id: errorsT.id, w: errorsT.wrongForm })
     .from(errorsT)
@@ -131,9 +119,7 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
       title={task.prompt.match(/"([^"]+)"/)?.[1] ?? "Reading report"}
       sourceUrl={responses.external?.url ?? null}
       createdAt={attempt.createdAt}
-      score={attempt.score}
       band={attempt.band}
-      bandBasis={responses.external?.bandBasis ?? null}
       durationSeconds={responses.external?.durationSeconds ?? null}
       rightNumText={responses.external?.rightNumText ?? null}
       totalQuestions={questions.length}

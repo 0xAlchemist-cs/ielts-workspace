@@ -1,7 +1,6 @@
 import type {
   DrillSet,
   ParaphraseFeedback,
-  RetrievalGrade,
   SentenceAnalysis,
   SpeakingFeedback,
   TutorReply,
@@ -9,7 +8,6 @@ import type {
   WritingFeedback,
 } from "@/lib/types";
 import type { DrillInput } from "@/lib/types";
-import type { GradeTarget } from "@/lib/grading";
 
 export interface WordInput {
   word: string;
@@ -30,14 +28,6 @@ export interface SentenceInput {
   matchedChunks: MatchedChunkHint[];
 }
 
-export interface RetrievalInput {
-  mode: string;
-  prompt: string;
-  expected: string;
-  userResponse: string;
-  target: GradeTarget;
-}
-
 export interface SpeakingInput {
   prompt: string;
   transcript: string;
@@ -48,7 +38,7 @@ export interface SpeakingInput {
 export interface WritingInput {
   prompt: string;
   text: string;
-  targetChunks?: string[];  // chunks the Retrieval Engine wants activated in writing
+  targetChunks?: string[];
 }
 
 export interface ParaphraseInput {
@@ -89,15 +79,11 @@ export interface AIProvider {
   readonly isMock: boolean;
   word(input: WordInput): Promise<WordAnalysis>;
   sentence(input: SentenceInput): Promise<SentenceAnalysis>;
-  retrieval(input: RetrievalInput): Promise<RetrievalGrade>;
   speaking(input: SpeakingInput): Promise<SpeakingFeedback>;
   writing(input: WritingInput): Promise<WritingFeedback>;
   paraphrase(input: ParaphraseInput): Promise<ParaphraseFeedback>;
   tutor(input: TutorInput): Promise<TutorReply>;
-  /** IELTS-only: classify a whole material's language difficulty (V9) */
-  classifyContentLevel?(input: ContentLevelInput): Promise<ContentLevelResult>;
-  /** CET-only: writing/translation practice feedback (V12.2.1) */
-  cetWritingFeedback?(input: { exam: "cet4" | "cet6"; section: string; prompt: string; answer: string }): Promise<CetWritingFeedback>;
-  /** optional — providers without live drill generation fall back to mock frames */
-  drills?(input: DrillInput): Promise<DrillSet>;
+  classifyContentLevel(input: ContentLevelInput): Promise<ContentLevelResult>;
+  cetWritingFeedback(input: { exam: "cet4" | "cet6"; section: string; prompt: string; answer: string }): Promise<CetWritingFeedback>;
+  drills(input: DrillInput): Promise<DrillSet>;
 }

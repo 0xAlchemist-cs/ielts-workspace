@@ -53,7 +53,6 @@ async function main() {
   const speaking: Speaking = JSON.parse(readFileSync(path.join(root, "speaking-bank", "speaking.json"), "utf-8"));
   const writing: Writing = JSON.parse(readFileSync(path.join(root, "writing-bank", "writing.json"), "utf-8"));
 
-  // ── Speaking ───────────────────────────────────────────────────────────────
   if ((await alreadyImported("speaking-bank-2025")) > 0) {
     console.log("speaking-bank-2025 already imported — skipping");
   } else {
@@ -85,7 +84,6 @@ async function main() {
     await insertTasks(tasks, "speaking-bank-2025");
   }
 
-  // ── Writing 2020 past papers ───────────────────────────────────────────────
   if ((await alreadyImported("writing-past-2020")) > 0) {
     console.log("writing-past-2020 already imported — skipping");
   } else {
@@ -97,7 +95,6 @@ async function main() {
     await insertTasks(tasks, "writing-past-2020");
   }
 
-  // ── Writing 2022 past papers ──────────────────────────────────────────────
   if ((await alreadyImported("writing-past-2022")) > 0) {
     console.log("writing-past-2022 already imported — skipping");
   } else {
@@ -112,7 +109,6 @@ async function main() {
     await insertTasks(tasks, "writing-past-2022");
   }
 
-  // ── Writing 2025 predictions ───────────────────────────────────────────────
   if ((await alreadyImported("writing-predict-2025")) > 0) {
     console.log("writing-predict-2025 already imported — skipping");
   } else {
@@ -124,7 +120,6 @@ async function main() {
     await insertTasks(tasks, "writing-predict-2025");
   }
 
-  // ── Cambridge 4 official speaking prompts ─────────────────────────────────
   if ((await alreadyImported("cambridge-4-speaking")) > 0) {
     console.log("cambridge-4-speaking already imported — skipping");
   } else {
@@ -190,7 +185,6 @@ async function main() {
     await insertTasks(tasks, "speaking-2026-may-aug");
   }
 
-  // ── 2025 Sep-Dec season speaking bank ─────────────────────────────────────
   if ((await alreadyImported("speaking-2025-sep-dec")) > 0) {
     console.log("speaking-2025-sep-dec already imported — skipping");
   } else {

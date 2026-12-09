@@ -3,13 +3,8 @@ import { getUserIdOrNull } from "@/server/current-user";
 import { badRequest, readJsonBody } from "@/lib/request";
 import { confirmIeltscbHtmlImport } from "@/server/services/ieltscb-import";
 
-/** POST /api/import/reading/ieltscb/html — import a browser-saved report
- *  page (Ctrl+S "Webpage, HTML Only"). For reports the API can no longer
- *  fetch (login-session rendered, no tid in the URL). The server joins this
- *  attempt onto previously imported canonical material of the same test;
- *  nothing is fabricated from the HTML beyond the answer table. */
 
-const MAX_HTML_CHARS = 8_000_000; // saved report pages run ~2.5MB
+const MAX_HTML_CHARS = 8_000_000;
 
 export async function POST(req: Request) {
   const userId = await getUserIdOrNull();

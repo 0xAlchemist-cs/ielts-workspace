@@ -42,7 +42,6 @@ async function main() {
 
   let added = 0;
 
-  // ── Listening transcripts ──────────────────────────────────────────────────
   const lstDir = path.join(READER, "data", "listening");
   const listening: ListeningJson[] = [];
   for (const f of existsSync(lstDir) ? [] : []) void f;
@@ -78,7 +77,6 @@ async function main() {
   }
   console.log(`listening imported: ${added}/${listening.length}`);
 
-  // ── Reading passages ───────────────────────────────────────────────────────
   const psgDir = path.join(READER, "data", "passages");
   const passages: PassageJson[] = [];
   for (const f of listJson(psgDir)) {

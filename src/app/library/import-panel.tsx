@@ -6,11 +6,6 @@ import { AlertTriangle, Check, ChevronDown, UploadCloud } from "lucide-react";
 import { T } from "@/components/i18n";
 import { btn } from "@/components/ui";
 
-/* ── Bring your own materials — file & folder import through one entry ──────
- * Single files, multi-select, or a whole folder: each file goes through the
- * same V6 pipeline (extract → analyze → dedupe). The batch report is the only
- * outcome surface — grouped, human, with reasons for anything that needs
- * attention. Every step runs locally; the report says so. */
 
 interface ImportResponse {
   ok: boolean;
@@ -21,7 +16,7 @@ interface ImportResponse {
   title?: string;
   format?: string;
   kind?: string;
-  level?: string; // V9: AI difficulty classification (IELTS imports, live AI)
+  level?: string;
   meta?: { pages?: number; durationMs?: number; ocrConfidence?: number; cues?: number; folder?: string };
   error?: string;
 }
@@ -65,7 +60,6 @@ export function FileImport({ userLevel }: { userLevel?: string }) {
   const [analyzing, setAnalyzing] = useState<number | null>(null);
   const router = useRouter();
 
-  // V9: on-demand difficulty analysis for an imported-but-unanalyzed item
   const analyze = async (index: number, contentId: number) => {
     if (analyzing != null) return;
     setAnalyzing(contentId);

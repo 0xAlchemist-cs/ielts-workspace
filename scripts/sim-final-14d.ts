@@ -1,7 +1,4 @@
 import { submitRetentionReview } from "../src/server/services/retention";
-/** Final-audit 14-day simulation (Phase 20) + memory aggregation perf (Phase 30).
- *  One isolated learner through the documented D0–D14 script; per day snapshot
- *  exam/CEFR/memory/readiness/planner/queue + outcomes. Self-cleaning. */
 import { eq } from "drizzle-orm";
 import { db } from "../src/db";
 import { chunks as chunksT, ieltsAttempts, learningProfiles, retrievalItems, users } from "../src/db/schema";
@@ -14,7 +11,6 @@ import { writeFileSync } from "node:fs";
 const DAY = 86_400_000;
 
 async function main() {
-  // ── Phase 30 first: memory aggregation at scale ──────────────────────────
   const [pu] = await db.insert(users).values({ name: "__perf_mem__" }).returning();
   const chunkIds: number[] = [];
   for (let i = 0; i < 300; i++) {
@@ -31,7 +27,6 @@ async function main() {
       dueAt: Date.now() - 3 * DAY, successCount: i % 2, failCount: i % 3 === 0 ? 2 : 0,
     });
   }
-  // dedupe (user,itemType,itemId) is UNIQUE — aggregate duplicates into counts
   const seen = new Map<number, (typeof rows)[0]>();
   for (const r of rows) {
     const prev = seen.get(r.itemId);
@@ -57,7 +52,6 @@ async function main() {
   await db.delete(learningProfiles).where(eq(learningProfiles.userId, pu.id));
   await db.delete(users).where(eq(users.id, pu.id));
 
-  // ── Phase 20: 14-day simulation ───────────────────────────────────────────
   const [u] = await db.insert(users).values({ name: "__sim14__" }).returning();
   const userId = u.id;
   await db.insert(learningProfiles).values({ userId, cefr: "B1", immersionLevel: 1, dailyMinutes: 30 });

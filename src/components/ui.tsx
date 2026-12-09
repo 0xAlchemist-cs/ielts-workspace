@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { T } from "@/components/i18n";
 
-/* Apple-style primitives — server-safe, pure. Press feedback via .press class. */
 
 export function Card({
   title,
@@ -41,7 +40,6 @@ export function Badge({
   children: ReactNode;
   tone?: "neutral" | "accent" | "success" | "warn" | "danger" | "purple";
 }) {
-  // quiet low-saturation tints — colour supports meaning, never shouts
   const tones: Record<string, string> = {
     neutral: "bg-surface-2 text-ink-2",
     accent: "bg-accent/[0.08] text-accent-text",
@@ -103,66 +101,6 @@ export function Stat({
   );
 }
 
-/** Apple Activity-style progress ring — pure CSS conic arc, no JS. */
-export function ProgressRing({
-  value,
-  total,
-  size = 96,
-  stroke = 9,
-  centerLabel,
-  centerSub,
-}: {
-  value: number;
-  total: number;
-  size?: number;
-  stroke?: number;
-  centerLabel?: ReactNode;
-  centerSub?: string;
-}) {
-  const pct = total > 0 ? Math.min(1, value / total) : 0;
-  const deg = Math.round(pct * 360);
-  const mask = `radial-gradient(farthest-side, transparent calc(100% - ${stroke}px), #000 calc(100% - ${stroke - 1}px))`;
-  const complete = pct >= 1;
-  return (
-    <div className="relative shrink-0" style={{ width: size, height: size }}>
-      {/* track */}
-      <div
-        className="absolute inset-0 rounded-full bg-black/[0.07]"
-        style={{ WebkitMask: mask, mask }}
-      />
-      {/* progress arc — blue→indigo within the sweep; full rainbow when complete */}
-      {deg > 0 && (
-        <div
-          className="absolute inset-0 rounded-full"
-          style={{
-            background: complete
-              ? "conic-gradient(#0071e3, #5856d6, #af52de, #ff9f0a, #34c759, #0071e3)"
-              : `conic-gradient(#0071e3 0deg, #5856d6 ${deg}deg, transparent ${deg}deg)`,
-            transform: "rotate(-90deg)",
-            WebkitMask: mask,
-            mask,
-          }}
-        />
-      )}
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-mono text-[17px] font-semibold tabular-nums leading-none text-ink">
-          {centerLabel ?? `${value}/${total}`}
-        </span>
-        {centerSub && <span className="mt-1 text-[10px] font-medium text-ink-3">{centerSub}</span>}
-      </div>
-    </div>
-  );
-}
-
-export function SectionTitle({ children, hint }: { children: ReactNode; hint?: string }) {
-  return (
-    <div className="mb-3 mt-8 first:mt-0">
-      <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">{children}</h2>
-      {hint && <p className="mt-0.5 text-xs text-ink-2">{hint}</p>}
-    </div>
-  );
-}
-
 export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   return (
     <div className="rounded-2xl border border-dashed border-line bg-surface px-6 py-10 text-center">
@@ -194,7 +132,6 @@ export function ProgressBar({ value, label }: { value: number; label?: string })
   );
 }
 
-/** Tiny SVG sparkline — server-renderable, no JS. */
 export function Sparkline({
   values,
   width = 132,

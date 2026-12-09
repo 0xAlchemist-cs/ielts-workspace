@@ -8,9 +8,6 @@ import { T } from "@/components/i18n";
 import { toast } from "@/components/motion";
 import { IELTSCB_READING_URL } from "@/lib/external-coaches";
 
-/* ── Import from IELTSCB — paste a Reading report URL; the deterministic
- *    parser fetches the structured report (official questions, your answers,
- *    official explanations, synonyms, evidence). No AI parsing involved. */
 
 interface PreviewResponse {
   ok: true;
@@ -65,10 +62,6 @@ export function IeltscbImport() {
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [error, setError] = useState<{ code: string; message?: string } | null>(null);
 
-  /* Saved-page import: for reports whose link no longer carries a tid (the
-   * site now renders them from the login session), the user saves the
-   * rendered report page and uploads it; the attempt joins onto previously
-   * imported official material of the same test. */
   const uploadSavedPage = async (file: File) => {
     setUploading(true);
     setError(null);
@@ -167,8 +160,6 @@ export function IeltscbImport() {
         </div>
       </div>
 
-      {/* round-trip guide: step 1 opens the external site in a NEW tab so
-   *  this workspace tab always stays — you can never lose your way back */}
       <div className="mt-3.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg bg-surface-2 px-3 py-2 text-[12px] text-ink-2">
         <span className="flex items-center gap-1.5">
           <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-accent/10 text-[10.5px] font-semibold text-accent-text">1</span>
@@ -197,9 +188,6 @@ export function IeltscbImport() {
         </button>
       </div>
 
-      {/* link has no tid (site change) → the saved page still carries the
-       *  rendered answers; upload it and the attempt joins onto the imported
-       *  official material of the same test */}
       <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3">
         <span>
           <T en="Link rejected (no tid)?" zh="链接不行（没有 tid）？" />

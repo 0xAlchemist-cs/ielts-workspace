@@ -10,14 +10,8 @@ import { addError } from "@/server/services/bank";
 import { markChunkActivated, logChunkEvent } from "@/server/services/events";
 import type { IeltsTask, IeltsMode } from "@/lib/types";
 
-/* ── IELTS Engine: measurement + transfer layer ────────────────────────────
- * Reads the learning system (Profile, Errors, Retrieval) to decide which
- * IELTS task the user should do. NEVER asks "use expression X" — tasks are
- * natural, expressions are detected from the user's output afterwards. */
 
-/** Seed IELTS tasks — MVP sample data, architecture ready for real banks. */
 const SEED_TASKS: Partial<IeltsTask>[] = [
-  // ── Reading ──────────────────────────────────────────────────────────────
   {
     taskType: "reading_passage", skill: "reading", difficulty: 3, topic: "technology",
     prompt: "Read the passage about remote work and answer the questions below.",
@@ -43,7 +37,6 @@ const SEED_TASKS: Partial<IeltsTask>[] = [
     ],
     estimatedBand: 6.5, timeLimitMinutes: 15,
   },
-  // ── Speaking ─────────────────────────────────────────────────────────────
   {
     taskType: "speaking_part2", skill: "speaking", difficulty: 3, topic: "hobbies",
     prompt: "Describe a hobby you took up recently. You should say: what it is, when you started, why you chose it, and explain how you feel about it now.",
@@ -59,7 +52,6 @@ const SEED_TASKS: Partial<IeltsTask>[] = [
     prompt: "Why do you think modern people find it hard to take up new hobbies? What role does technology play in this? Should governments encourage people to spend less time on social media?",
     estimatedBand: 6.5, timeLimitMinutes: 4,
   },
-  // ── Writing ──────────────────────────────────────────────────────────────
   {
     taskType: "writing_task2", skill: "writing", difficulty: 3, topic: "technology",
     prompt: "Many people believe that smartphones have had a significant impact on the way young people communicate. To what extent do you agree or disagree? Write at least 250 words.",
@@ -75,7 +67,6 @@ const SEED_TASKS: Partial<IeltsTask>[] = [
     prompt: "The graph below shows the percentage of people working from home in five countries between 2010 and 2020. (Use your imagination to describe the data.) Summarise the information by selecting and reporting the main features. Write at least 150 words.",
     estimatedBand: 6, timeLimitMinutes: 20,
   },
-  // ── Listening ────────────────────────────────────────────────────────────
   {
     taskType: "listening_section", skill: "listening", difficulty: 3, topic: "daily life",
     prompt: "Listen to the conversation and answer the questions.",
@@ -112,22 +103,11 @@ export async function seedIeltsTasks(): Promise<void> {
   }
 }
 
-/* Learning states of a chunk item that count as "ready for transfer". */
 const TRANSFER_READY: ReadonlySet<string> = new Set(["retrieval", "usage", "transfer"]);
 const TRANSFER_TARGETS = 4;
-/** How far back "practised recently" reaches when picking a task. */
 const RECENT_ATTEMPTS = 20;
 const NO_SKILLS: ReadonlySet<string> = new Set();
 
-/** Adaptive task selection: reads the entire learning system to decide
- *  which IELTS task the user should do NOW.
- *
- *  Same focus policy as the daily mission (which skill leads, and the next
- *  one in need — never a fixed rotation — when this skill was just
- *  practised); the task itself is the hardest the learner's level allows and
- *  the one practised longest ago. There is no mode parameter on purpose: exam
- *  and learning mode select the same way (no rule tells them apart yet), so
- *  the route's `mode` only travels back to the client. */
 export async function selectAdaptiveTask(
   userId: number,
 ): Promise<{ task: IeltsTask | null; reason: string; targetChunks: string[] }> {
@@ -136,8 +116,6 @@ export async function selectAdaptiveTask(
 
   const [fullProfile, recent, items, chunkRows] = await Promise.all([
     computeFullProfile(L),
-    // newest attempts with their task's skill — the last skill practised
-    // and each task's most recent attempt, in one read
     db.select({ taskId: ieltsAttempts.taskId, skill: ieltsTasks.skill, createdAt: ieltsAttempts.createdAt })
       .from(ieltsAttempts)
       .innerJoin(ieltsTasks, eq(ieltsTasks.id, ieltsAttempts.taskId))
@@ -148,7 +126,6 @@ export async function selectAdaptiveTask(
     L.chunks(),
   ]);
 
-  // ── Which skill, and why ────────────────────────────────────────────────
   const standings = fullProfile.standings;
   const last = recent[0]
     ? { skill: recent[0].skill.toLowerCase(), date: todayKey(new Date(recent[0].createdAt)) }
@@ -156,24 +133,17 @@ export async function selectAdaptiveTask(
   const focus = chooseFocus({ standings, last, plateau: NO_SKILLS, accelerating: NO_SKILLS });
   const { level, avg } = difficultyFor(fullProfile[focus.skill]);
 
-  // ── Which task: id + difficulty only (the bank's passages and questions
-  // are megabytes of JSON — only the one task served is loaded in full) ──
   const candidates = await db
     .select({ id: ieltsTasks.id, difficulty: ieltsTasks.difficulty })
     .from(ieltsTasks)
     .where(eq(ieltsTasks.skill, focus.skill));
   const lastAttemptAt = new Map<number, number>();
   for (const a of recent) if (!lastAttemptAt.has(a.taskId)) lastAttemptAt.set(a.taskId, a.createdAt);
-  // one level of headroom once the level is measured; exactly mid while it
-  // is only the no-evidence default
   const picked = pickIeltsTask(candidates, level, avg == null ? 0 : 1, lastAttemptAt);
   const [task] = picked
     ? await db.select().from(ieltsTasks).where(eq(ieltsTasks.id, picked.id)).limit(1)
     : [];
 
-  // ── Transfer targets: chunks at a transfer-ready state, most overdue first
-  // (items() comes ordered by due date; the old code took whichever 20 chunk
-  // items the table happened to return first) ──────────────────────────────
   const textById = new Map(chunkRows.map((c) => [c.id, c.text]));
   const targetChunkTexts: string[] = [];
   for (const item of items) {
@@ -200,12 +170,11 @@ export async function selectAdaptiveTask(
   return { task: task as unknown as IeltsTask, reason, targetChunks: targetChunkTexts };
 }
 
-/** Evaluate an IELTS attempt: score + transfer detection + error routing. */
 export async function evaluateAttempt(input: {
   userId: number;
   taskId: number;
   mode: IeltsMode;
-  responses: unknown; // user's answers/essay/transcript
+  responses: unknown;
   durationMinutes: number;
 }): Promise<{
   attemptId: number;
@@ -229,7 +198,6 @@ export async function evaluateAttempt(input: {
   const responses = input.responses as Record<string, unknown>;
 
   if (task.questions && Array.isArray(task.questions)) {
-    // Objective task (listening/reading)
     let correct = 0;
     let attempted = false;
     const total = task.questions.length;
@@ -237,9 +205,6 @@ export async function evaluateAttempt(input: {
       const q = task.questions[i];
       const userAnswer = String(responses[String(i)] ?? "").trim();
       attempted ||= userAnswer.length > 0;
-      // tolerant compare: case/whitespace-insensitive; completion answers may carry
-      // currency/parenthetical decoration ("(£) 115", "24(th) April", "2,020 kilometres")
-      // and accepted variants (listening bank gold pages list slash alternatives)
       const norm = (s: string) =>
         s
           .toLowerCase()
@@ -262,11 +227,9 @@ export async function evaluateAttempt(input: {
     }
     score = attempted ? Math.round((correct / total) * 100) : null;
   } else {
-    // Subjective task (speaking/writing) — mock evaluation
     const text = String(responses.text ?? responses.transcript ?? "");
     const words = text.trim().split(/\s+/).filter(Boolean).length;
 
-    // Transfer detection: check which target chunks were used
     const userChunks = await db.select().from(chunks).where(eq(chunks.userId, input.userId));
     for (const c of userChunks) {
       const used = CHUNK_DETECT[c.text]?.test(text) ?? text.includes(c.text);
@@ -285,11 +248,8 @@ export async function evaluateAttempt(input: {
     }
   }
 
-  // Strategy vs language error classification
   for (const r of subSkillResults) {
     if (!r.correct) {
-      // A wrong objective answer is a question miss, not a language error —
-      // the review system already re-surfaces missed questions.
       if (r.note.startsWith("Expected:")) {
         strategyIssues.push(`${r.skill}: ${r.note}`);
         continue;
@@ -304,7 +264,6 @@ export async function evaluateAttempt(input: {
     }
   }
 
-  // Save attempt
   const [attempt] = await db.insert(ieltsAttempts).values({
     userId: input.userId,
     taskId: input.taskId,
@@ -319,7 +278,6 @@ export async function evaluateAttempt(input: {
     durationMinutes: input.durationMinutes,
   }).returning();
 
-  // Route language errors to Error Bank
   for (const le of languageErrors.slice(0, 3)) {
     const [category, ...rest] = le.split(": ");
     await addError(input.userId, {

@@ -1,13 +1,12 @@
-/** Client-safe listening taxonomy labels (no server imports). */
 export type MissCategory =
-  | "unknown" // A: vocabulary unknown
-  | "known_not_recognized" // B: knows the word, couldn't hear it
-  | "connected_speech" // C: linking fused the words
-  | "weak_form" // D: weak form hid the word
-  | "reduction" // E: gonna/wanna etc.
-  | "speed" // F: too fast overall
-  | "attention" // G: drifted
-  | "meaning_integration"; // H: heard the words, missed the meaning
+  | "unknown"
+  | "known_not_recognized"
+  | "connected_speech"
+  | "weak_form"
+  | "reduction"
+  | "speed"
+  | "attention"
+  | "meaning_integration";
 
 export const MISS_LABELS: Record<MissCategory, { en: string; zh: string }> = {
   unknown: { en: "Don't know the word", zh: "根本不认识这个词" },

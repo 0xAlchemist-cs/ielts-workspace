@@ -25,14 +25,9 @@ export async function getTodayMission(userId: number): Promise<DailyMission | nu
 }
 
 async function pickContent(type: "reading" | "listening", L: Learner, notId?: number) {
-  // All content choice flows through the selection engine — rotation,
-  // cooldown, scoring and fallback live in one place. The full selection
-  // (strength label + why-line) travels with the plan, not just the content.
   return selectNextContent({ userId: L, skill: type, excludeContentIds: notId ? [notId] : undefined });
 }
 
-/** Notice list: corpus chunks sourced from this content + any chunks whose
- *  pattern occurs in the text. */
 async function noticeChunksFor(contentId: number, body: string) {
   const rows = await db
     .select()
@@ -41,21 +36,9 @@ async function noticeChunksFor(contentId: number, body: string) {
   const hits = rows.filter(
     (c) => c.sourceContentId === contentId || (CHUNK_DETECT[c.text] && CHUNK_DETECT[c.text].test(body)),
   );
-  // source-attached chunks first, then text matches, cap at 8
   return hits.sort((a, b) => (b.sourceContentId === contentId ? 1 : 0) - (a.sourceContentId === contentId ? 1 : 0)).slice(0, 8);
 }
 
-/** Deep-study targets: engine-prioritized when its due chunks appear among
- * today's noticed material, first-noticed chunks otherwise. The match is by
- * TEXT — engine targets are personal-bank COPIES of corpus chunks (their own
- * row ids) while notice rows are corpus rows; the two ID spaces never
- * overlap, so an id-intersection is always empty. Pure — unit-tested. */
-/** Content-slot mapping for the mission's two input slots: content-skill
- * primaries (reading/listening) drive their slot directly. Production or
- * retrieval primaries (writing/speaking/retrieval) have no content slot of
- * their own — take the LESS-practiced input skill instead of silently
- * defaulting to reading (P1-8: a writing-weakest day was silently becoming a
- * reading day). Pure — unit-tested. */
 export function pickPrimaryContentType(
   primarySkill: "listening" | "reading" | "speaking" | "writing" | "retrieval",
   readingSessions: number,
@@ -85,16 +68,12 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
   let lite = liteOverride;
   if (lite === undefined) lite = ((await L.profile())?.dailyMinutes ?? 45) <= 20;
 
-  // ── V10 planner: time budget + memory pressure shape the day's volume ────
   const { pressure, dailyMinutes } = await readMemoryPressure(L);
   const budget = allocateBudget(dailyMinutes, pressure);
-  // rescue is a DEFAULT for hands-off days (step-09): an explicit manual
-  // choice beats it — the user asked for a full plan, they get one (and the
-  // why-line says the recovery pacing was set aside on purpose).
   let rescueSetAside: { en: string; zh: string } | null = null;
   if (budget.mode === "rescue") {
     if (liteOverride === undefined) {
-      lite = true; // missed days → small plan (default, unchanged)
+      lite = true;
     } else {
       rescueSetAside = {
         en: "Full plan chosen manually — recovery pacing set aside for today.",
@@ -115,19 +94,14 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
     zh: `近期有评分的四六级练习表明可以优先练习${readiness.practiceFocus.label.zh}。`,
   } : null;
 
-  // Map engine's recommended length to our lite/full system
   const recommendedLength = decision.recommendedLength;
 
-  // ── Content selection: content-skill primaries drive their slot; production
-  // primaries (writing/speaking/retrieval) take the lesser-practiced input ──
   const inputCounts: Record<string, number> = {};
   for (const h of await L.contentHistory()) inputCounts[h.skill] = (inputCounts[h.skill] ?? 0) + 1;
   const readingSessions = inputCounts.reading ?? 0;
   const listeningSessions = inputCounts.listening ?? 0;
   const primaryType = pickPrimaryContentType(primarySkill, readingSessions, listeningSessions);
   const secondaryType = primaryType === "listening" ? "reading" : "listening";
-  // and say it like it is: on a production-focus day the reading/listening
-  // slots are supporting input, not the focus itself
   const focusNote =
     primarySkill === "writing" || primarySkill === "speaking" || primarySkill === "retrieval"
       ? {
@@ -137,12 +111,10 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
       : null;
 
   const primarySel = await pickContent(primaryType, L);
-  // Secondary slot must differ from the primary pick when alternatives exist.
   const secondarySel = lite
     ? null
     : await pickContent(secondaryType, L, primarySel?.content.id);
 
-  // Assign: primary skill gets the primary content slot
   const isPrimaryListening = primaryType === "listening";
   const readingSel = isPrimaryListening ? secondarySel : primarySel;
   const listeningSel = isPrimaryListening ? primarySel : secondarySel;
@@ -151,9 +123,6 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
 
   const noticeRows = reading ? await noticeChunksFor(reading.id, reading.body) : [];
   const noticeIds = noticeRows.map((c) => c.id);
-  // Engine-selected target chunks prioritize the deep picks when they appear
-  // in today's material — matched by TEXT (engine ids are personal copies,
-  // notice ids are corpus rows; see pickDeepChunkIds).
   const engineTargetTexts = decision.targetChunkIds.length
     ? new Set(
         (await db.select({ text: chunks.text }).from(chunks).where(inArray(chunks.id, decision.targetChunkIds)))
@@ -162,10 +131,6 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
     : new Set<string>();
   const deepIds = pickDeepChunkIds(noticeRows, engineTargetTexts, lite);
 
-  // ── Retrieval: V15.2 + step-03 — the mission batch is a PREFIX of the
-  // SAME canonical review queue as /review (one scheduling path: which
-  // items, which order, which format); the planner's budget caps the batch
-  // so a backlog never floods the day (V10 P6) ─────────────────────────────
   const retrievalItemIds = canonicalBatch.slice(0, lite ? 6 : Math.max(6, budget.reviewCount))
     .slice(0, budget.reviewCount).map((q) => q.retrievalItemId);
 
@@ -174,7 +139,6 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
     ? (speakingPromptByChunk[firstChunk.text] ?? genericSpeakingPrompts[0])
     : genericSpeakingPrompts[0];
 
-  // Cue card: prefer matching primary skill's topic
   const primaryTopic = (isPrimaryListening ? listening?.topic : reading?.topic) ?? "";
   const card = cueCards.find((c) => c.topic === primaryTopic) ??
     cueCards.find((c) => c.topic === (reading?.topic ?? "")) ??
@@ -242,27 +206,12 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
   return mission;
 }
 
-/** In-place lite/full toggle of a mission plan (step-04). Pure — the caller
- *  supplies recomputation inputs; this function only reshapes the plan.
- *
- *  Invariants:
- *  - DONE steps are never reopened and never re-skipped;
- *  - recorded progress (notice.savedCount, retrieval.doneCount,
- *    speaking.rounds) is untouched;
- *  - expand (→ full): skipped optional steps re-enable — listening
- *    backfills a picked content only when one exists (no fabricated slot),
- *    deep takes notice's first targets when it had none, transfer reopens,
- *    retrieval batch extends (caller supplies canonical extras);
- *  - contract (→ lite): unfinished optional steps skip; retrieval and
- *    speaking keep their state (both exist in lite plans). */
 export function applyLiteToggle(
   plan: MissionPlan,
   toLite: boolean,
   ctx: {
     readingMinutes?: number | null;
     listeningPick?: { id: number; title: string; minutes: number } | null;
-    /** fill for a lite-placeholder READING slot (contentId 0): the picked
-     *  content plus its notice suggestions, so the notice step works */
     readingPick?: { id: number; title: string; minutes: number; noticeChunkIds: number[] } | null;
     extraRetrievalIds?: number[];
   } = {},
@@ -287,17 +236,11 @@ export function applyLiteToggle(
     return next;
   }
 
-  // expand → full
-  // A contentId-0 slot is a lite PLACEHOLDER ("No reading available" /
-  // "Skipped — lite mode"), not user progress: expanding backfills it when
-  // the pool has a pick. Real slots (contentId > 0) only get budget/status
-  // adjustments — their done state is genuine progress and stays.
   if (next.reading.contentId === 0 && ctx.readingPick) {
     next.reading.contentId = ctx.readingPick.id;
     next.reading.title = ctx.readingPick.title;
     next.reading.minutes = Math.max(5, Math.round(ctx.readingPick.minutes * 0.7));
     next.reading.status = "pending";
-    // the notice step points at the reading material — follow the new slot
     next.notice.contentId = ctx.readingPick.id;
     if (next.notice.chunkIds.length === 0) {
       next.notice.chunkIds = ctx.readingPick.noticeChunkIds.slice(0, 8);
@@ -341,8 +284,6 @@ export async function toggleTodayLite(userId: number): Promise<boolean> {
   const plan = mission.plan as MissionPlan;
   const toLite = !plan.lite;
 
-  // Recomputation inputs — READ-ONLY lookups, nothing is written until the
-  // single atomic update below, so a failure mid-way leaves the mission as-is.
   const L = learner(userId);
   let readingMinutes: number | null = null;
   if (plan.reading.contentId > 0) {
@@ -355,9 +296,6 @@ export async function toggleTodayLite(userId: number): Promise<boolean> {
     const sel = await pickContent("listening", L, plan.reading.contentId || undefined);
     listeningPick = sel ? { id: sel.content.id, title: sel.content.title, minutes: sel.content.minutes } : null;
   }
-  // a lite-placeholder reading slot (contentId 0) gets a real pick on expand,
-  // plus notice suggestions from that material — the notice step is what
-  // makes the reading slot useful (verify-pm ③ depends on this path)
   let readingPick: { id: number; title: string; minutes: number; noticeChunkIds: number[] } | null = null;
   if (!toLite && plan.reading.contentId === 0) {
     const sel = await pickContent("reading", L, plan.listening.contentId || undefined);
@@ -387,26 +325,26 @@ export async function toggleTodayLite(userId: number): Promise<boolean> {
 }
 
 const MISSION_STEPS = ["reading", "listening", "notice", "deep", "retrieval", "speaking", "transfer"] as const;
-type StepKey = (typeof MISSION_STEPS)[number];
+export type MissionStep = (typeof MISSION_STEPS)[number];
 
-/** A plan is settled when no step is still waiting on the learner. */
+export function isMissionStep(value: unknown): value is MissionStep {
+  return MISSION_STEPS.some((step) => step === value);
+}
+
 export const isPlanSettled = (plan: MissionPlan): boolean =>
   MISSION_STEPS.every((k) => plan[k].status === "done" || plan[k].status === "skipped");
 
-export async function markStepDone(userId: number, step: StepKey): Promise<void> {
+export async function markStepDone(userId: number, step: MissionStep): Promise<void> {
   const mission = await getTodayMission(userId);
   if (!mission) return;
   const plan = mission.plan as MissionPlan;
-  (plan[step] as { status: StepStatus }).status = "done";
+  plan[step].status = "done";
   const settled = isPlanSettled(plan);
   await db
     .update(dailyMissions)
     .set({ plan, status: settled ? "completed" : "pending" })
     .where(eq(dailyMissions.id, mission.id));
   if (!settled) return;
-  // A finished day is the other moment worth journaling: the evening
-  // snapshot carries the whole day's evidence (takeDailySnapshot compares
-  // with this morning's version, so only real change is recorded).
   try {
     await takeDailySnapshot(learner(userId));
   } catch (error) {

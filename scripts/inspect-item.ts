@@ -1,14 +1,3 @@
-/**
- * Phase-13 observability tool — trace WHY the system believes what it believes
- * about one learner + one language item.
- *
- *   npm run inspect:item                       (real user, most-recent chunk)
- *   npm run inspect:item -- --user 8 --item 42
- *
- * Prints: evidence ledger (chunk_events), learning ladder state, strengths,
- * retention fields, linked errors, module contexts, and the next scheduled
- * review action. Read-only.
- */
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users, chunks, chunkEvents, retrievalItems, errors, reviewHistory } from "@/db/schema";
@@ -19,7 +8,6 @@ function arg(name: string): string | undefined {
 }
 
 (async () => {
-  // resolve user: explicit id, else the single real (non-stub) account
   let userId = arg("user") ? Number(arg("user")) : undefined;
   if (userId == null) {
     const all = await db.select().from(users);
@@ -28,7 +16,6 @@ function arg(name: string): string | undefined {
     userId = real.id;
   }
 
-  // resolve item: explicit chunk id, else user's most recently created chunk
   let chunkId = arg("item") ? Number(arg("item")) : undefined;
   if (chunkId == null) {
     const [latest] = await db.select().from(chunks)
@@ -48,7 +35,6 @@ function arg(name: string): string | undefined {
   const rHistory = rItem
     ? await db.select().from(reviewHistory).where(eq(reviewHistory.retrievalItemId, rItem.id)).orderBy(desc(reviewHistory.createdAt)).limit(20)
     : [];
-  // linked errors whose correctForm starts with the chunk's first word (heuristic association)
   const firstWord = chunk.text.toLowerCase().split(" ")[0];
   const linkedErrors = chunk.text.length > 3
     ? (await db.select().from(errors).where(eq(errors.userId, userId)))

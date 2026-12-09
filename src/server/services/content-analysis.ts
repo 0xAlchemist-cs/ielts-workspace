@@ -3,9 +3,6 @@ import { CHUNK_DETECT } from "@/lib/chunk-detect";
 import { lookupWord, wordTiersFor } from "@/server/services/dictionary";
 import { escapeRe } from "@/server/services/retrieval";
 
-/* ── Content Analysis Engine ────────────────────────────────────────────────
- * Given any English text, extract high-value language items, score difficulty,
- * and produce AI-style recommendations with explainable "why this" reasons. */
 
 export interface ExtractedItem {
   type: "chunk" | "vocab" | "sentence_pattern" | "grammar_pattern" | "ielts_expression";
@@ -18,28 +15,28 @@ export interface ExtractedItem {
   contextBefore?: string;
   contextAfter?: string;
   cefr: string;
-  ieltsRelevance: number; // 1-5
-  frequency: number; // occurrences in text
+  ieltsRelevance: number;
+  frequency: number;
   whyThis: string;
   sourceTopic?: string;
 }
 
 export interface ContentAnalysis {
   cefr: string;
-  difficulty: number; // 1-5
-  ieltsRelevance: number; // 1-5
+  difficulty: number;
+  ieltsRelevance: number;
   topic: string;
   mainIdea: string;
   wordCount: number;
   sentenceCount: number;
   avgSentenceLength: number;
-  lexicalVariety: number; // 0-1
+  lexicalVariety: number;
   keyVocabulary: ExtractedItem[];
   usefulChunks: ExtractedItem[];
   sentencePatterns: ExtractedItem[];
   grammarPatterns: ExtractedItem[];
   ieltsExpressions: ExtractedItem[];
-  recommended: ExtractedItem[]; // top 5, sorted by value
+  recommended: ExtractedItem[];
   comprehensionQuestions: { question: string; answer: string; type: "main_idea" | "detail" | "inference" | "vocabulary" | "paraphrase" }[];
 }
 
@@ -92,7 +89,6 @@ function detectTopic(text: string): string {
   return bestTopic;
 }
 
-/** Main analysis function: takes raw English text, returns full ContentAnalysis. */
 export async function analyzeContent(text: string): Promise<ContentAnalysis> {
   const trimmed = text.trim();
   const sentences = splitSentences(trimmed.replace(/\n+/g, "\n\n"));
@@ -103,7 +99,6 @@ export async function analyzeContent(text: string): Promise<ContentAnalysis> {
   const avgSentenceLength = sentences.length ? wordCount / sentences.length : 0;
   const topic = detectTopic(trimmed);
 
-  // ── Difficulty scoring (uses ECDICT word frequency) ─────────────────────
   const tiers = wordTiersFor(words);
   const totalWords = Object.keys(tiers).length;
   const advancedCount = Object.values(tiers).filter((t) => t === "advanced" || t === "rare").length;
@@ -115,17 +110,14 @@ export async function analyzeContent(text: string): Promise<ContentAnalysis> {
   else if (advancedRatio >= 0.04 || avgSentenceLength >= 18) { cefr = "B2"; difficulty = 4; }
   else if (advancedRatio < 0.01 && avgSentenceLength < 12) { cefr = "A2"; difficulty = 2; }
 
-  // ── IELTS relevance ──────────────────────────────────────────────────────
   const ieltsKeywords = ["argue", "opinion", "advantage", "disadvantage", "furthermore", "however", "consequently", "significant", "crucial", "impact", "trend", "compare", "contrast", "cause", "effect", "increase", "decrease", "percentage", "proportion"];
   const ieltsHits = ieltsKeywords.filter((kw) => trimmed.toLowerCase().includes(kw)).length;
   const ieltsRelevance = Math.min(5, Math.max(1, Math.ceil(ieltsHits / 2)));
 
-  // ── Main idea (first + last sentences heuristic) ────────────────────────
   const mainIdea = sentences.length > 2
     ? `${sentences[0].slice(0, 120)}... ${sentences[sentences.length - 1].slice(0, 100)}`
     : sentences[0]?.slice(0, 200) ?? "";
 
-  // ── Extract chunks ───────────────────────────────────────────────────────
   const usefulChunks: ExtractedItem[] = [];
   const chunkCounts = new Map<string, number>();
   const chunkContexts = new Map<string, string>();
@@ -134,7 +126,6 @@ export async function analyzeContent(text: string): Promise<ContentAnalysis> {
     const matches = trimmed.match(new RegExp(regex.source, "gi"));
     if (matches && matches.length > 0) {
       chunkCounts.set(chunkText, matches.length);
-      // Find the sentence containing this chunk
       const sent = sentences.find((s) => regex.test(s));
       if (sent) chunkContexts.set(chunkText, sent);
     }
@@ -158,7 +149,6 @@ export async function analyzeContent(text: string): Promise<ContentAnalysis> {
     });
   }
 
-  // ── Extract key vocabulary (top advanced words) ─────────────────────────
   const keyVocabulary: ExtractedItem[] = [];
   const advancedWords = Object.entries(tiers)
     .filter(([, tier]) => tier === "advanced" || tier === "rare")
@@ -184,7 +174,6 @@ export async function analyzeContent(text: string): Promise<ContentAnalysis> {
     }
   }
 
-  // ── Extract sentence patterns ────────────────────────────────────────────
   const sentencePatterns: ExtractedItem[] = [];
   for (const sp of SENTENCE_PATTERNS) {
     const match = trimmed.match(sp.regex);
@@ -207,7 +196,6 @@ export async function analyzeContent(text: string): Promise<ContentAnalysis> {
     }
   }
 
-  // ── Extract grammar patterns ────────────────────────────────────────────
   const grammarPatterns: ExtractedItem[] = [];
   for (const gp of GRAMMAR_PATTERNS) {
     const matches = trimmed.match(new RegExp(gp.regex.source, "gi"));
@@ -230,19 +218,15 @@ export async function analyzeContent(text: string): Promise<ContentAnalysis> {
     }
   }
 
-  // ── IELTS expressions (overlapping with chunks but highest value) ───────
   const ieltsExpressions = usefulChunks.filter((c) => c.ieltsRelevance >= 4);
 
-  // ── Top 5 recommendations (sorted by composite value) ───────────────────
   const all = [...ieltsExpressions, ...usefulChunks.filter((c) => !ieltsExpressions.includes(c)), ...sentencePatterns, ...keyVocabulary];
   const recommended = all
     .sort((a, b) => (b.ieltsRelevance * 2 + b.frequency) - (a.ieltsRelevance * 2 + a.frequency))
     .slice(0, 5);
 
-  // ── Comprehension questions ──────────────────────────────────────────────
   const comprehensionQuestions: ContentAnalysis["comprehensionQuestions"] = [];
 
-  // Main idea
   if (sentences.length > 0) {
     comprehensionQuestions.push({
       question: `What is the main idea of this passage? (1-2 sentences)`,
@@ -251,7 +235,6 @@ export async function analyzeContent(text: string): Promise<ContentAnalysis> {
     });
   }
 
-  // Detail (from a specific sentence)
   const detailSentence = sentences[Math.floor(sentences.length / 2)];
   if (detailSentence && detailSentence.split(" ").length > 8) {
     const keyWord = contentTokens(detailSentence)[0];
@@ -262,7 +245,6 @@ export async function analyzeContent(text: string): Promise<ContentAnalysis> {
     });
   }
 
-  // Vocabulary in context
   const vocabItem = keyVocabulary[0];
   if (vocabItem) {
     comprehensionQuestions.push({
@@ -272,7 +254,6 @@ export async function analyzeContent(text: string): Promise<ContentAnalysis> {
     });
   }
 
-  // Inference
   if (sentences.length > 3) {
     comprehensionQuestions.push({
       question: `What can be inferred from the passage that is NOT directly stated?`,

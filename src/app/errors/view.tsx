@@ -20,8 +20,6 @@ interface ErrorItem {
   status: ErrorStatus;
 }
 
-/** Error lifecycle: active → improving (1 correct review) → stable (2) →
- *  resolved (3). A fresh occurrence sends it back to active. */
 const LIFECYCLE: Record<ErrorStatus, { tone: "danger" | "warn" | "success"; en: string; zh: string }> = {
   active: { tone: "danger", en: "UNSTABLE", zh: "不稳定" },
   improving: { tone: "warn", en: "IMPROVING", zh: "改善中" },
@@ -44,8 +42,6 @@ export function ErrorBankView({ errors }: { errors: ErrorItem[] }) {
   const [tutorOpen, setTutorOpen] = useState(false);
   const [tutorQuestion, setTutorQuestion] = useState("");
 
-  // live = not resolved: improving/stable mistakes are on their way out but
-  // still open, so they stay listed (and counted for revenge practice)
   const active = rows.filter((r) => r.status !== "resolved");
   const resolved = rows.filter((r) => r.status === "resolved");
 
@@ -113,7 +109,7 @@ export function ErrorBankView({ errors }: { errors: ErrorItem[] }) {
                 });
                 setRows((r) => [
                   {
-                    id: -Date.now(), // optimistic temp key; server id arrives on refresh
+                    id: -Date.now(),
                     category: form.category,
                     wrongForm: form.wrong.trim(),
                     correctForm: form.correct.trim(),

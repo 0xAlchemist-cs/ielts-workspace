@@ -1,9 +1,5 @@
 import { testAIProviderConfigAction } from "../src/app/actions";
 
-/* Direct action-level check of fix ②: an invalid form URL must error out,
- * never silently fall back to the saved config and report a pass.
- * Run: npx tsx scripts/ai-action-test.ts  (read-only for saved config;
- * does NOT call save/clear, and with an invalid URL no request is sent.) */
 
 async function main() {
   const bad1 = await testAIProviderConfigAction({ baseUrl: "notaurl", apiKey: "sk-x" });

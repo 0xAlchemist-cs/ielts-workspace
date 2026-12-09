@@ -1,9 +1,3 @@
-/* Exam learning goals — shared by client chrome and server resolution.
- * Pure constants/types only (no imports): safe for client bundles.
- *
- * V12 ExamConfig: the single place that declares WHAT DIFFERS between exam
- * goals. Shared engines ask this instead of scattering `=== "ielts"` checks;
- * adding a future exam means adding one entry here, not touching engines. */
 
 export type ExamProfile = "ielts" | "cet4" | "cet6";
 
@@ -19,21 +13,13 @@ export function isExamProfile(v: string | null | undefined): v is ExamProfile {
 
 export interface ExamConfig {
   id: ExamProfile;
-  /** short UI label ("CET-4") */
   label: string;
   zh: string;
-  /** full name for AI prompt composition */
   longLabel: string;
-  /** V9 difficulty personalization layer (level step, Settings card, classifier) */
   hasCefrLayer: boolean;
-  /** external speaking coach task card (IELTS-only by product decision) */
   hasSpeakingCoach: boolean;
-  /** AI difficulty classification on import */
   hasContentClassifier: boolean;
-  /** exam practice route for THIS goal (shown only when active) */
   practiceRoute: string;
-  /** engine routes locked to IELTS until real CET exam engines exist
-   * (nav hides them outside IELTS — never faked) */
   examLockedRoutes: string[];
 }
 
@@ -77,9 +63,6 @@ export function examConfig(exam: ExamProfile): ExamConfig {
   return EXAM_CONFIG[exam] ?? EXAM_CONFIG.ielts;
 }
 
-/** Which exam owns a locked engine route ("/writing", "/ielts")? null = free
- * for every goal. The owner shows it; everyone else hides it — one lookup
- * replaces scattered per-route flags. */
 export function lockedRouteOwner(path: string): ExamProfile | null {
   for (const cfg of Object.values(EXAM_CONFIG)) {
     if (cfg.examLockedRoutes.some((r) => path.startsWith(r))) return cfg.id;

@@ -1,10 +1,5 @@
 import { createHash } from "node:crypto";
 
-/* ── Import format layer: sniff → extract → normalized content ──────────────
- * Local-first: every parser here runs inside the Node process with zero
- * network calls (OCR language data is downloaded once on first use, then
- * cached). MIME types are never trusted — format comes from magic bytes,
- * with the file extension only allowed to disambiguate text-ish formats. */
 
 export type ImportFormat =
   | "pdf" | "docx" | "txt" | "md"
@@ -21,8 +16,6 @@ export const FORMAT_KIND: Record<ImportFormat, ResourceKind> = {
   mp3: "audio", wav: "audio", m4a: "audio", mp4: "video",
 };
 
-/** Per-kind size caps — generous for real study material, far below anything
- * that would stress memory (media is streamed to disk, never held). */
 export const MAX_SIZE: Record<ResourceKind, number> = {
   document: 20 * 1024 * 1024,
   image: 20 * 1024 * 1024,
@@ -60,18 +53,15 @@ const SRT_TIME = /\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->/;
 const VTT_TIME = /(?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3}\s*-->/;
 
 function decodeText(b: Buffer): string | null {
-  // BOM-aware UTF-8 decode; reject binary garbage that would poison analysis
   try {
     const s = b.toString("utf-8");
     if (s.includes("\u0000")) return null;
-    // a heavy run of replacement chars means the bytes weren't text
     return (s.match(/\uFFFD/g) ?? []).length > s.length * 0.02 ? null : s;
   } catch {
     return null;
   }
 }
 
-/** Magic-byte sniffing. Extension only breaks ties between text formats. */
 export function sniffFormat(buf: Buffer, fileName: string): ImportFormat | null {
   const ext = (fileName.split(".").pop() ?? "").toLowerCase();
 
@@ -85,11 +75,10 @@ export function sniffFormat(buf: Buffer, fileName: string): ImportFormat | null 
   if (buf.length > 12 && startsWith(buf, "ftyp", 4)) {
     const brand = buf.subarray(8, 12).toString("latin1");
     if (brand.startsWith("M4A")) return "m4a";
-    return "mp4"; // isom/mp42/etc video brands
+    return "mp4";
   }
-  if (startsWith(buf, "PK\x03\x04") && ext === "docx") return "docx"; // OOXML zip
+  if (startsWith(buf, "PK\x03\x04") && ext === "docx") return "docx";
 
-  // text formats: decode first, then let content + extension pick
   const text = decodeText(buf);
   if (text != null) {
     const head = text.slice(0, 4000);
@@ -99,24 +88,21 @@ export function sniffFormat(buf: Buffer, fileName: string): ImportFormat | null 
     if (head.trimStart().startsWith("WEBVTT") && VTT_TIME.test(head)) return "vtt";
     if (ext === "md" || ext === "markdown") return "md";
     if (ext === "txt" || ext === "srt" || ext === "vtt" || ext === "csv") return "txt";
-    // extensionless uploads that are clearly prose still count as text
     if (!fileName.includes(".") && /[a-zA-Z]/.test(head) && head.length > 40) return "txt";
   }
   return null;
 }
 
-/* ── Normalized output ─────────────────────────────────────────────────── */
 
 export interface NormalizedText {
   title: string;
-  body: string; // paragraph-separated plain text
+  body: string;
   meta: { pages?: number; cues?: number; ocrConfidence?: number; folder?: string };
 }
 
 function firstTitleLine(text: string): string {
   for (const line of text.split("\n")) {
     const t = line.trim();
-    // skip page furniture: "-- 3 --", "Page 4 of 10", bare numbers, symbol runs
     if (/^[\W\d]*\d+(\s*(of|\/)\s*\d+)?[\W\d]*$/i.test(t)) continue;
     if (/^(page|www\.|http)/i.test(t)) continue;
     const letters = (t.match(/[a-zA-Z]/g) ?? []).length;
@@ -125,12 +111,11 @@ function firstTitleLine(text: string): string {
   return "";
 }
 
-/** Markdown → plain prose (headings kept as title/section lines). */
 function mdToText(md: string): string {
   return md
-    .replace(/^#{1,6}\s+/gm, "") // heading marks
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "") // images
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1") // links → text
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/(\*\*|__|\*|_|`)/g, "")
     .replace(/^>\s?/gm, "")
     .replace(/^[-*+]\s+/gm, "")
@@ -139,8 +124,6 @@ function mdToText(md: string): string {
     .trim();
 }
 
-/** SRT/VTT → transcript body + cue count. Cue text joins into paragraphs at
- * sentence boundaries so the Listening Lab reads it like any transcript. */
 export function parseSubtitles(text: string): { body: string; cues: number } {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
@@ -151,11 +134,10 @@ export function parseSubtitles(text: string): { body: string; cues: number } {
     if (!line) { collecting = false; continue; }
     if (/^WEBVTT/i.test(line)) continue;
     if (SRT_TIME.test(line) || VTT_TIME.test(line)) { cues++; collecting = true; continue; }
-    if (/^\d+$/.test(line) && !collecting) continue; // srt index
+    if (/^\d+$/.test(line) && !collecting) continue;
     if (line.startsWith("NOTE") || line.startsWith("STYLE") || line.startsWith("REGION")) { collecting = false; continue; }
     if (collecting && line) out.push(line);
   }
-  // join cue lines into flowing text; break paragraph when a cue ends a sentence
   let body = "";
   for (const t of out) {
     body = /[.!?]"?$/.test(body.trim()) ? `${body.trim()}\n\n${t}` : `${body}${body.endsWith(" ") || !body ? "" : " "}${t}`;
@@ -163,7 +145,6 @@ export function parseSubtitles(text: string): { body: string; cues: number } {
   return { body: body.trim(), cues };
 }
 
-/** PDF text extraction (pdf-parse v2). Throws when the doc has no text layer. */
 export async function extractPdf(buf: Buffer): Promise<NormalizedText> {
   const { PDFParse } = await import("pdf-parse");
   const parser = new PDFParse({ data: new Uint8Array(buf) });
@@ -173,14 +154,12 @@ export async function extractPdf(buf: Buffer): Promise<NormalizedText> {
     const pages = result.total || result.pages?.length || undefined;
     const words = text.split(/\s+/).filter(Boolean).length;
     if (words < 40) {
-      // text layer exists but is (near) empty → scanned document
       const err = new Error("NO_TEXT_LAYER") as Error & { code?: string };
       err.code = "NO_TEXT_LAYER";
       throw err;
     }
-    // collapse pdf line-wrap artifacts into paragraphs
     const body = text
-      .replace(/-\n(\w)/g, "$1") // de-hyphenate line breaks
+      .replace(/-\n(\w)/g, "$1")
       .replace(/(?<!\n)\n(?!\n)/g, " ")
       .replace(/\n{2,}/g, "\n\n")
       .trim();
@@ -190,7 +169,6 @@ export async function extractPdf(buf: Buffer): Promise<NormalizedText> {
   }
 }
 
-/** DOCX → text via mammoth (raw text keeps paragraph breaks). */
 export async function extractDocx(buf: Buffer): Promise<NormalizedText> {
   const mammoth = await import("mammoth");
   const { value } = await mammoth.extractRawText({ buffer: buf });
@@ -198,7 +176,6 @@ export async function extractDocx(buf: Buffer): Promise<NormalizedText> {
   return { title: firstTitleLine(body), body, meta: {} };
 }
 
-/** Plain text / markdown. */
 export function extractPlainText(text: string, isMd: boolean): NormalizedText {
   const body = (isMd ? mdToText(text) : text.replace(/\r\n?/g, "\n"))
     .replace(/[ \t]+$/gm, "")
@@ -210,9 +187,6 @@ export function extractPlainText(text: string, isMd: boolean): NormalizedText {
   return { title, body, meta: {} };
 }
 
-/** Subtitle files → listening transcript. Title = the first short sentence of
- * the first cue (a whole subtitle line makes an unwieldy title); falls back
- * to the file name at the service layer. */
 export function extractSubtitles(text: string): NormalizedText & { cues: number } {
   const { body, cues } = parseSubtitles(text);
   const firstLine = body.split("\n")[0] ?? "";
@@ -221,8 +195,6 @@ export function extractSubtitles(text: string): NormalizedText & { cues: number 
   return { title, body, meta: { cues }, cues };
 }
 
-/** Image OCR — local tesseract (WASM). Confidence travels with the result so
- * the UI can say "some text may need review" instead of pretending. */
 export async function ocrImage(buf: Buffer): Promise<NormalizedText> {
   const tesseract = await import("tesseract.js");
   const worker = await tesseract.createWorker("eng");

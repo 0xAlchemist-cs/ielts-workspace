@@ -39,15 +39,12 @@ export interface ImportResult {
   format?: ImportFormat;
   kind?: string;
   meta?: { pages?: number; durationMs?: number; ocrConfidence?: number; cues?: number; folder?: string };
-  /** V9: AI-analyzed difficulty level (only set for IELTS imports with live AI) */
   level?: string;
   error?: string;
 }
 
 const SAFE_KEY = /^[a-f0-9-]{36}\.[a-z0-9]{2,4}$/;
 
-/** Stream an uploaded file back for playback. Key re-validation makes path
- * traversal structurally impossible (uuid names only, fixed directory). */
 export async function readUpload(storageKey: string): Promise<{ buf: Buffer; mime: string } | null> {
   if (!SAFE_KEY.test(storageKey)) return null;
   const format = storageKey.split(".")[1] as ImportFormat;
@@ -61,8 +58,6 @@ export async function readUpload(storageKey: string): Promise<{ buf: Buffer; mim
   }
 }
 
-/** Sanitize a client-provided relative folder path ("Reading/…") into a safe
- * display-only meta value — no traversal segments, no drive letters. */
 function sanitizeRelPath(rel: string | undefined): string | undefined {
   if (!rel) return undefined;
   const parts = rel
@@ -173,7 +168,6 @@ export async function importFile(
       };
     }
 
-    // ── text-bearing formats: extract → analyze → content ──────────────────
     let normalized: NormalizedText;
     try {
       if (format === "pdf") normalized = await extractPdf(buf);
@@ -233,10 +227,6 @@ export async function importFile(
       };
     }
 
-    // ── V9 (IELTS only): AI difficulty classification — one call per new
-    // content; failure degrades to "not analyzed yet", never blocks import.
-    // The local heuristic estimate below (analysis.cefr) participates in
-    // ranking ONLY — the UI never displays an unanalyzed level. ────────────
     let level: string | undefined;
     if (examConfig(exam).hasContentClassifier && isLiveConfigured()) {
       try {
@@ -247,9 +237,6 @@ export async function importFile(
             content: normalized.body,
             resourceType: type,
           });
-          // isMock results come from the FallbackProvider after a live error —
-          // a heuristic "B1, confidence 0.5" is demo output, never verified
-          // difficulty data. Content stays at unknown-for-display instead.
           if (!cls.isMock) {
             await db
               .update(contentsT)
@@ -311,8 +298,8 @@ export async function listImports(userId: number): Promise<ImportListItem[]> {
 
 export interface ImportSummary {
   total: number;
-  ready: number; // learnable now (ready + duplicates that produced content)
-  needsAttention: number; // needs_attention | needs_transcription | failed
+  ready: number;
+  needsAttention: number;
 }
 
 export async function importSummary(userId: number): Promise<ImportSummary> {

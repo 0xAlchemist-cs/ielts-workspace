@@ -26,21 +26,15 @@ const ZERO: MissionCounters = { exposure: 0, understood: 0, retrieved: 0, used: 
  *  two tabs). Retry boundary: each CALL counts once — de-duplication belongs
  *  to the calling business action (e.g. one recordEvent per graded
  *  submission). */
-// the JSON path is one bound parameter ('$.exposure' etc.) — SQLite json
-// functions accept bound paths; splicing it inside a quoted literal would
-// not produce a placeholder at all (step-08 gotcha)
 const ensureProgress = sqlite.prepare("insert or ignore into user_progress (user_id, date, metrics) values (?, ?, ?)");
 const bumpProgress = sqlite.prepare(
   "update user_progress set metrics = json_set(metrics, ?, coalesce(json_extract(metrics, ?), 0) + ?) where user_id = ? and date = ?",
 );
-// display cache on today's mission: same atomic bump (row may not exist —
-// days without a mission simply have no cache to update)
 const bumpMission = sqlite.prepare(
   "update daily_missions set counters = json_set(counters, ?, coalesce(json_extract(counters, ?), 0) + ?) where user_id = ? and date = ?",
 );
 
 // ONE transaction: the canonical row and its display cache are two copies of
-// the same number and can never commit apart.
 const record = sqlite.transaction((userId: number, date: string, path: string, n: number) => {
   ensureProgress.run(userId, date, JSON.stringify(ZERO));
   bumpProgress.run(path, path, n, userId, date);
@@ -55,8 +49,6 @@ export function recordEvent(
   record(userId, todayKey(), `$.${event}`, n);
 }
 
-/** Rebuild today's mission counters cache from the canonical metrics row —
- *  the recovery/verification path when the two copies ever diverge. */
 export async function syncMissionCounters(userId: number): Promise<void> {
   const date = todayKey();
   const [row] = await db
@@ -82,9 +74,6 @@ export async function getTodayFunnel(userId: number): Promise<MissionCounters> {
   return { ...ZERO, ...(row?.metrics as Partial<MissionCounters>) };
 }
 
-/* ── Mission Outcome — "What changed today?" ─────────────────────────────────
- * Concrete, evidence-backed wins for the day (real DB rows, never estimates):
- * the felt-progress layer the honest funnel alone doesn't give. */
 export interface DailyEvidence {
   activated: number;
   usedInOutput: number;
@@ -116,12 +105,11 @@ export async function getStudyDayCount(userId: number): Promise<number> {
 }
 
 export interface NorthStar {
-  produced: number; // chunks successfully produced from memory this week
-  reused: number; // chunks used in speaking/writing this week
-  both: number; // produced AND reused — the North Star
+  produced: number;
+  reused: number;
+  both: number;
 }
 
-/** North Star: expressions produced from memory AND reused in output, per rolling week. */
 export async function getWeeklyNorthStar(userId: number): Promise<NorthStar> {
   const week = Date.now() - 7 * 86_400_000;
 
@@ -155,7 +143,6 @@ export async function getWeeklyNorthStar(userId: number): Promise<NorthStar> {
   return { produced: produced.size, reused: reused.size, both };
 }
 
-/** Tomorrow's scheduled returns — the anticipation beat. */
 export async function getTomorrowPreview(userId: number): Promise<{ count: number; texts: string[] }> {
   const t0 = new Date();
   t0.setHours(0, 0, 0, 0);
@@ -177,7 +164,6 @@ export async function getTomorrowPreview(userId: number): Promise<{ count: numbe
   return { count: countRow?.c ?? 0, texts: rows.map((r) => r.text) };
 }
 
-/** Last 14 days: daily produced count (quality ≥ 3) and accuracy. */
 export async function getTrend14(userId: number): Promise<{ days: string[]; produced: number[]; accuracy: (number | null)[] }> {
   const from = Date.now() - 13 * 86_400_000;
   const rows = await db

@@ -2,16 +2,13 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowRight, Map } from "lucide-react";
 import { T } from "@/components/i18n";
 import { btn } from "@/components/ui";
 import { completeTourAction, ensureWelcomeUser } from "./actions";
 import { setLearningLevelAction } from "@/app/actions";
 
-/* ── Welcome chooser — three honest doors, one obvious default ──────────────
- * IELTS first-timers pick a starting level first (self-assessment — no fake
- * external test link; the project has none). Primary: guided first session.
- * Secondary: look around first. Quiet: skip. */
 
 const PICK_LEVELS: { value: string; en: string; zh: string }[] = [
   { value: "A2", en: "A2 — I can handle everyday basics with simple sentences.", zh: "A2 —— 能用简单句处理日常基础表达。" },
@@ -21,6 +18,7 @@ const PICK_LEVELS: { value: string; en: string; zh: string }[] = [
 ];
 
 export function WelcomeChooser({ needsLevel }: { needsLevel: boolean }) {
+  const router = useRouter();
   const [step, setStep] = useState<"welcome" | "level">("welcome");
   const [picked, setPicked] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -28,7 +26,7 @@ export function WelcomeChooser({ needsLevel }: { needsLevel: boolean }) {
   const skip = () => {
     start(async () => {
       await completeTourAction();
-      window.location.href = "/";
+      router.push("/");
     });
   };
 
@@ -36,12 +34,11 @@ export function WelcomeChooser({ needsLevel }: { needsLevel: boolean }) {
     if (!picked) return;
     await ensureWelcomeUser();
     await setLearningLevelAction(picked);
-    window.location.href = "/welcome/loop";
+    router.push("/welcome/loop");
   };
 
   if (step === "level") {
     return (
-      // div, not main — AppShell already owns the page's <main>
       <div className="mx-auto flex min-h-screen w-full max-w-[560px] flex-col justify-center px-6 py-16">
         <div className="enter">
           <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink text-pretty">

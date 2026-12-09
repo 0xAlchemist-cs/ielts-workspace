@@ -1,19 +1,12 @@
 import { asLearner, type LearnerRef } from "@/server/services/learner";
 
-/* ── V10 Adaptive Planner — one quiet layer above the existing engines ──────
- * It does NOT schedule anything itself: intervals stay in the SM-2/retention
- * engines, priorities in the priority engine, content choice in rotation.
- * The planner reads memory pressure + the time budget and decides HOW MUCH of
- * each the learner should do today, and what tomorrow looks like in two
- * deterministic scenarios. Pure functions first — everything testable without
- * a clock or a database. */
 
 const DAY = 86_400_000;
 
 export interface MemoryPressure {
-  dueCount: number; // items due (incl. almost-due)
-  atRiskCount: number; // forgetting detected / high fail rate
-  recentFailures: number; // failed retrievals in the last 7 days
+  dueCount: number;
+  atRiskCount: number;
+  recentFailures: number;
   daysSinceLastStudy: number | null;
 }
 
@@ -24,19 +17,14 @@ export interface TimeBudget {
   reviewMin: number;
   newMin: number;
   transferMin: number;
-  /** how many review items today's plan should surface (the queue keeps the rest) */
   reviewCount: number;
-  /** a one-line human reason — data-backed, never a formula */
   whyEn: string;
   whyZh: string;
 }
 
-/** Review-first hierarchy (spec P3/P7): memory at risk crowds out new input,
- * but new learning never drops to zero unless memory is collapsing. Pure. */
 export function allocateBudget(dailyMinutes: number, p: MemoryPressure): TimeBudget {
   const minutes = Math.min(240, Math.max(10, Math.round(dailyMinutes)));
 
-  // missed days → rescue: small, highest-value subset, welcoming tone
   if (p.daysSinceLastStudy != null && p.daysSinceLastStudy >= 3) {
     const reviewCount = Math.max(4, Math.min(8, Math.floor(minutes / 6)));
     return {
@@ -50,7 +38,6 @@ export function allocateBudget(dailyMinutes: number, p: MemoryPressure): TimeBud
     };
   }
 
-  // pressure index 0..~1: overdue weight + at-risk weight + recent failures
   const pressure = Math.min(
     1,
     p.dueCount / 25 + p.atRiskCount / 8 + p.recentFailures / 10,
@@ -72,12 +59,9 @@ export function allocateBudget(dailyMinutes: number, p: MemoryPressure): TimeBud
     reviewShare = 0.9;
   }
 
-  // Floors must compress on small budgets — the plan always fits the minutes
-  // (a 15-min learner under pressure gets 15 min of work, never 19).
   const reviewMin = Math.min(Math.round(minutes * reviewShare), Math.round(minutes * 0.8));
   const transferMin = mode === "rescue" ? 0 : Math.min(5, Math.round(minutes * 0.12));
   const newMin = Math.max(Math.min(5, Math.round(minutes * 0.3)), minutes - reviewMin - transferMin);
-  // ~40s per review item, bounded so a huge backlog never floods the day
   const reviewCount = Math.max(3, Math.min(Math.floor(reviewMin / 0.7), 24));
 
   const whyEn =
@@ -101,18 +85,15 @@ export function allocateBudget(dailyMinutes: number, p: MemoryPressure): TimeBud
 }
 
 export interface TomorrowProjection {
-  successCount: number; // due tomorrow if today completes cleanly
-  struggleCount: number; // due tomorrow if today's at-risk items fail
+  successCount: number;
+  struggleCount: number;
   successLine: { en: string; zh: string };
   struggleLine: { en: string; zh: string };
 }
 
-/** Deterministic two-scenario projection (spec P14): a failure schedules the
- * item for tomorrow (engine interval=1), a success pushes it out ≥1 day. Pure
- * given the counts — no score prediction, only scheduling behaviour. */
 export function projectTomorrow(input: {
-  dueTomorrowCount: number; // items already scheduled inside tomorrow's window
-  todayRiskCount: number; // today's items that would reset to 1-day if failed
+  dueTomorrowCount: number;
+  todayRiskCount: number;
 }): TomorrowProjection {
   const successCount = input.dueTomorrowCount;
   const struggleCount = input.dueTomorrowCount + input.todayRiskCount;
@@ -134,7 +115,6 @@ export function projectTomorrow(input: {
   };
 }
 
-/** Read memory pressure from real evidence (no inputs from the UI). */
 export async function readMemoryPressure(ref: LearnerRef): Promise<{ pressure: MemoryPressure; dailyMinutes: number }> {
   const L = asLearner(ref);
   const now = Date.now();
@@ -155,9 +135,6 @@ export async function readMemoryPressure(ref: LearnerRef): Promise<{ pressure: M
   };
 }
 
-/** Full plan assembly — one call for the mission generator and the UI.
- * V11: when learning memory shows a supported pattern, the plan's why-line
- * says so (budget numbers stay evidence-driven exactly as in V10). */
 export async function buildDailyPlan(ref: LearnerRef): Promise<{ budget: TimeBudget; tomorrow: TomorrowProjection }> {
   const L = asLearner(ref);
   const { pressure, dailyMinutes } = await readMemoryPressure(L);
@@ -185,13 +162,12 @@ export async function buildDailyPlan(ref: LearnerRef): Promise<{ budget: TimeBud
 
   const t0 = new Date();
   t0.setHours(0, 0, 0, 0);
-  const from = t0.getTime() + 2 * DAY; // the day after tomorrow's window is
-  const to = from + DAY; // what "clean completion" leaves behind…
+  const from = t0.getTime() + 2 * DAY;
+  const to = from + DAY;
 
-  const items = await L.items(); // already loaded by the pressure read above
+  const items = await L.items();
   const tomorrow = projectTomorrow({
     dueTomorrowCount: items.filter((i) => i.dueAt >= from && i.dueAt <= to).length,
-    // at-risk + recently-failed items practiced today would reset to 1-day
     todayRiskCount: Math.min(pressure.atRiskCount + pressure.recentFailures, budget.reviewCount),
   });
   return { budget, tomorrow };

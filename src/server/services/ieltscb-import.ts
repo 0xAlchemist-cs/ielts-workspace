@@ -1,7 +1,3 @@
-/* ── IELTSCB import service — preview (no writes) and confirm (task +
- *    attempt + registry + error routing). The imported report becomes
- *    ordinary ielts_tasks/ielts_attempts rows, so every existing consumer
- *    (readiness, memory, error bank, priority engine) works unchanged. */
 
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
@@ -14,9 +10,6 @@ import { htmlAnswerIsCorrect, parseIeltscbHtmlReport } from "@/lib/ieltscb/html-
 import { IELTSCB_PARSER_VERSION, type CanonicalQuestion, type CanonicalReadingTest, type IeltscbImportPreview, type IeltscbReportData } from "@/lib/ieltscb/types";
 import { addError } from "./bank";
 
-/* Official Cambridge Academic Reading raw→band table (40-question scale).
- * A single passage is scaled to 40 — an honest per-passage band ESTIMATE,
- * noted in attempt metadata; full-test bands need all three passages. */
 const AC_READING_BANDS: { min: number; band: number }[] = [
   { min: 39, band: 9 }, { min: 37, band: 8.5 }, { min: 35, band: 8 }, { min: 33, band: 7.5 },
   { min: 30, band: 7 }, { min: 27, band: 6.5 }, { min: 23, band: 6 }, { min: 19, band: 5.5 },
@@ -34,8 +27,6 @@ export type IeltscbPreviewResult =
   | { ok: true; preview: IeltscbImportPreview; raw: unknown }
   | { ok: false; code: string; message: string };
 
-/** Fetch + adapt + duplicate-check. Never writes. `rawOverride` bypasses the
- *  network for server-side tests/scripts only — the API routes never pass it. */
 export async function buildIeltscbPreview(url: string, opts?: { raw?: unknown; userId?: number }): Promise<IeltscbPreviewResult> {
   const parsed = parseIeltscbReportUrl(url);
   if (!parsed.ok) return { ok: false, code: parsed.code, message: parsed.message };
@@ -66,7 +57,6 @@ export async function buildIeltscbPreview(url: string, opts?: { raw?: unknown; u
   }
 
   // V14.1 §2: response hash (raw body) + per-stage diagnostics — no credentials
-  // exist to leak (the client sends none by design)
   const responseHash = createHash("sha256").update(JSON.stringify(data ?? {})).digest("hex");
   const diagnostics = buildImportDiagnostics(test, fetchMeta, { responseHash, importDurationMs });
 
@@ -92,7 +82,6 @@ export async function buildIeltscbPreview(url: string, opts?: { raw?: unknown; u
  *  one user's import of a passage must never collide with another's. */
 async function findExistingImport(params: IeltscbReportParams, userId?: number) {
   const scope = userId != null ? [eq(ieltscbImports.userId, userId)] : [];
-  // exact report (same tid) first, then any import of the same test material
   const [sameReport] = await db
     .select()
     .from(ieltscbImports)
@@ -152,7 +141,6 @@ export async function confirmIeltscbImport(
 
   const existing = await findExistingImport(params, userId);
 
-  /* ── case: exact same report session → material update only ─────────── */
   if (existing && existing.tid === params.tid) {
     await db
       .update(ieltscbImports)
@@ -177,9 +165,8 @@ export async function confirmIeltscbImport(
     };
   }
 
-  /* ── ensure the task row exists (new material → create) ──────────────── */
   let taskId: number;
-  let createdTaskId: number | null = null; // for compensating cleanup on failure
+  let createdTaskId: number | null = null;
   if (existing) {
     taskId = existing.taskId;
     await updateTaskMaterial(taskId, test);
@@ -225,7 +212,6 @@ export async function confirmIeltscbImport(
   };
 }
 
-/** attempt + registry writes shared by the import / re-test paths. */
 async function writeAttemptAndRegistry(
   userId: number,
   test: CanonicalReadingTest,
@@ -236,7 +222,6 @@ async function writeAttemptAndRegistry(
   taskId: number,
 ): Promise<number | null> {
 
-  /* ── attempt row: the external session, officially graded ────────────── */
   const graded = test.questions.filter((q) => q.isCorrect != null);
   const correctCount = graded.filter((q) => q.isCorrect === true).length;
   const total = graded.length;
@@ -293,7 +278,6 @@ async function writeAttemptAndRegistry(
     })
     .returning();
 
-  /* ── registry row (new material) or attempt-pointer update (re-test) ─── */
   if (existing) {
     await db
       .update(ieltscbImports)
@@ -330,7 +314,6 @@ async function writeAttemptAndRegistry(
     });
   }
 
-  /* ── wrong answers → existing Error Bank (synonym pairs are the gold) ── */
   await routeIeltscbErrors(userId, test.questions);
   return attempt.id;
 }
@@ -351,8 +334,6 @@ function questionsPayloadOf(test: CanonicalReadingTest) {
   }));
 }
 
-/** Regenerate the task's questions/explanations from fresh canonical data —
- *  user attempt rows are separate and untouched. */
 async function updateTaskMaterial(taskId: number, test: CanonicalReadingTest) {
   await db
     .update(ieltsTasks)
@@ -365,9 +346,6 @@ async function updateTaskMaterial(taskId: number, test: CanonicalReadingTest) {
     .where(eq(ieltsTasks.id, taskId));
 }
 
-/** explanations payload in the shape the reading bank already uses, plus the
- *  structured official fields + synonyms + evidence the report page reads.
- *  V14.1: passageDisplay carries sentence-level question tags for highlight. */
 function buildExplanationsPayload(test: CanonicalReadingTest) {
   return {
     examId: `ieltscb-${test.externalKey.chaptersId}-${test.externalKey.paperId}`,
@@ -391,9 +369,6 @@ function buildExplanationsPayload(test: CanonicalReadingTest) {
   };
 }
 
-/** Route wrong answers into the existing Error Bank: synonym-mapped misses
- *  become vocabulary paraphrase errors (the gold), others become
- *  ielts_specific notes. Capped like the engine does (3/attempt). */
 export async function routeIeltscbErrors(userId: number, questions: CanonicalQuestion[]): Promise<number> {
   let routed = 0;
   for (const q of questions) {
@@ -422,12 +397,6 @@ export async function routeIeltscbErrors(userId: number, questions: CanonicalQue
   return routed;
 }
 
-/* ── Saved-HTML import (V16.1) ─────────────────────────────────────────────
- *  Since ~Oct 2026 ieltscb renders reports from the login session and the
- *  report URL no longer carries a tid, so the server cannot fetch them. The
- *  user saves the rendered page (Ctrl+S) instead; we extract THIS attempt
- *  (answers + grading banner) and join it onto the canonical material of a
- *  previous API import of the same test (chapters_id+paper_id+p_type). */
 
 export type IeltscbHtmlConfirmResult =
   | { ok: true; action: "attempt-added"; taskId: number; attemptId: number; reportUrl: string }
@@ -438,8 +407,6 @@ export async function confirmIeltscbHtmlImport(userId: number, html: string): Pr
   if (!parsed.ok) return { ok: false, code: parsed.code, message: parsed.message };
   const report = parsed.report;
 
-  /* Match the material by test key — tid deliberately ignored (HTML reports
-   * carry none; every import of this test shares the material). */
   const [existing] = await db
     .select()
     .from(ieltscbImports)
@@ -464,21 +431,15 @@ export async function confirmIeltscbHtmlImport(userId: number, html: string): Pr
     return { ok: false, code: "MATERIAL_NOT_IMPORTED", message: "The stored import for this test has no canonical material." };
   }
 
-  /* Merge: this HTML attempt's user answers/grading onto the official
-   * material. correctAnswer cross-checked against the table (site truth
-   * wins on mismatch — recorded as a warning, not a failure). */
   const byNumber = new Map(report.rows.map((r) => [r.number, r]));
   const warnings: string[] = [];
   const questions: CanonicalQuestion[] = canonical.questions.map((q) => {
     const row = byNumber.get(q.number);
-    // no table row for this question at all → honest null (site didn't grade)
     if (!row) return { ...q, userAnswer: null, isCorrect: null };
     if (row.correctAnswer && q.correctAnswer && !htmlAnswerIsCorrect(row.correctAnswer, q.correctAnswer) && row.correctAnswer.toLowerCase() !== q.correctAnswer.toLowerCase()) {
       warnings.push(`Q${q.number}: HTML correct answer "${row.correctAnswer}" differs from imported material "${q.correctAnswer}"`);
     }
     const userAnswer = row.userAnswer || null;
-    // a graded row with a blank answer = officially wrong (the site's 对/错
-    // column marks blanks as errors — rightNumText counts them, so we do too)
     const isCorrect = userAnswer != null ? htmlAnswerIsCorrect(userAnswer, row.correctAnswer || q.correctAnswer) : false;
     return { ...q, userAnswer, isCorrect };
   });
@@ -540,8 +501,6 @@ export async function confirmIeltscbHtmlImport(userId: number, html: string): Pr
     })
     .returning();
 
-  /* Registry: newest attempt pointer only — tid/rawSnapshot/canonical keep
-   * the original API import (the material source of truth). */
   await db
     .update(ieltscbImports)
     .set({ attemptId: attempt.id, updatedAt: Date.now() })

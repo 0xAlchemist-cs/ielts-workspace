@@ -80,8 +80,6 @@ async function main() {
   const { GET: queueGet, POST: issuePost } = await import("../src/app/api/review/queue/route");
   type Card = import("../src/server/services/retention").ReviewQueueEntry & { attemptId: string };
 
-  // getCurrentUser resolves the FIRST user of the active exam with a profile
-  // row — give our test user both so route handlers authenticate.
   const [u] = await db.insert(users).values({ name: "__mode_integrity__" }).returning({ id: users.id });
   const uid = u.id;
   await db.insert(learningProfiles).values({ userId: uid });
@@ -113,9 +111,6 @@ async function main() {
   const itemState = async (itemId: number) =>
     (await db.select().from(retrievalItems).where(eq(retrievalItems.id, itemId)).limit(1))[0];
 
-  /* ── R1 · usage-state item served plain production must NOT reach transfer ──
-   * chunk rotation[0] = "production" (0 prior attempts) while decideFormat
-   * (usage) = context_transfer — the exact masquerade from the audit. */
   const r1 = await mkItem({ text: "as a result", state: "usage" });
   const q1 = await generateReviewQueue(uid, 30);
   const s1 = q1.find((x) => x.retrievalItemId === r1.itemId);
@@ -128,10 +123,6 @@ async function main() {
   check("R1: production evidence counted in the production bucket",
     (st1.learningState.productionHits ?? -1) === 1, `hits=${st1.learningState.productionHits}`);
 
-  /* ── R2 · a genuinely served context_transfer DOES advance to transfer ──
-   * retrieval-state item with 2 prior attempts → chunk rotation[2] =
-   * "context_transfer". Old code advances with decideFormat(retrieval)=
-   * production → usage, discarding real transfer evidence. */
   const r2 = await mkItem({ text: "crucial role", state: "retrieval", successes: 2, productionHits: 1 });
   const q2 = await generateReviewQueue(uid, 30);
   const s2 = q2.find((x) => x.retrievalItemId === r2.itemId);
@@ -141,7 +132,6 @@ async function main() {
   check("R2: genuine served context_transfer advances to transfer",
     st2.learningState.state === "transfer", `state=${st2.learningState.state}`);
 
-  /* ── R3 · cloze served → contextual bucket + usage (not production bucket) ── */
   const r3 = await mkItem({ text: "in the long run", state: "retrieval", successes: 1 });
   const q3 = await generateReviewQueue(uid, 30);
   const s3 = q3.find((x) => x.retrievalItemId === r3.itemId);
@@ -153,14 +143,12 @@ async function main() {
   check("R3: cloze success advances to usage",
     st3.learningState.state === "usage", `state=${st3.learningState.state}`);
 
-  /* ── R4 · failure demotion stays uniform (one level down, no mode games) ── */
   const r4 = await mkItem({ text: "without a second thought", state: "usage" });
   await submitRetentionReview(uid, r4.itemId, "production", "no idea");
   const st4 = await itemState(r4.itemId);
   check("R4: failed production demotes exactly one level (usage → retrieval)",
     st4.learningState.state === "retrieval", `state=${st4.learningState.state}`);
 
-  /* ── R5 · error items keep their own ladder (production → retrieval) ── */
   const { addError } = await import("../src/server/services/bank");
   const err = await addError(uid, {
     category: "preposition", wrongForm: "interested on", correctForm: "interested in",
@@ -178,9 +166,6 @@ async function main() {
       st5.learningState.state === "retrieval", `state=${st5.learningState.state}`);
   }
 
-  /* ── R6 · HTTP: privileged modes without a served credential → 409 ──
-   * retention_check escalates intervals and credits delayed recall; the
-   * client must not be able to claim it out of thin air. */
   const r6 = await mkItem({ text: "a double-edged sword", state: "retention", successes: 3, lastRetentionCheckAt: Date.now() - 10 * 86_400_000, interval: 7 });
   const post = (body: unknown) =>
     answerPost(new Request("http://localhost/api/review/answer", {
@@ -205,7 +190,6 @@ async function main() {
   check("R6: rejected claim changed nothing (no success, no interval escalation)",
     st6.successCount === 3 && st6.retentionCheckInterval === 7, `ok=${st6.successCount} interval=${st6.retentionCheckInterval}`);
 
-  /* ── R7 · HTTP: submitting a different mode than served → 409 ── */
   const r7 = await mkItem({ text: "a blessing in disguise", state: "usage" });
   const q7 = await servedCards();
   const s7 = q7.find((x) => x.retrievalItemId === r7.itemId);
@@ -232,10 +216,6 @@ async function main() {
   check("R8: an independently issued card for the same item and answer still succeeds",
     later8.status === 200 && (await itemState(r8.itemId)).successCount === 2);
 
-  /* ── R8b · a queued card with a DIFFERENT served format still accepts a
-   * lab-style production submission: read/listen embeds must never be
-   * locked out by a leftover queue credential, and production only ever
-   * advances conservatively (→ usage). */
   const r8b = await mkItem({ text: "against all odds", state: "usage", successes: 1 });
   const q8b = await servedCards();
   const s8b = q8b.find((x) => x.retrievalItemId === r8b.itemId);
@@ -249,8 +229,6 @@ async function main() {
   check("R8b: advanced conservatively to usage (not transfer)",
     st8b.learningState.state === "usage", `state=${st8b.learningState.state}`);
 
-  /* ── R9 · HTTP: served retention_check through the real queue works ──
-   * the guard must not break legitimate retention checks. */
   const q9 = await servedCards("retention");
   const s9 = q9.find((x) => x.retrievalItemId === r6.itemId);
   check("R9: retention queue serves retention_check for the due item", s9?.mode === "retention_check", `served=${s9?.mode}`);
@@ -304,7 +282,6 @@ async function main() {
     wrong.status === 200 && !!correct && correct.status === 200 &&
     (await itemState(teach.itemId)).failCount === 1 && (await itemState(teach.itemId)).successCount === 1);
 
-  /* history integrity: every recorded row's mode matches what was graded */
   const hist = await db.select().from(reviewHistory).where(eq(reviewHistory.userId, uid));
   check("H: review history rows recorded with their graded modes",
     hist.length >= 5 && hist.every((h) => typeof h.mode === "string" && h.mode.length > 0), `rows=${hist.length}`);

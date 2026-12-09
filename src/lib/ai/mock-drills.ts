@@ -1,8 +1,5 @@
 import type { DrillInput, DrillSet } from "@/lib/types";
 
-/** Deterministic offline drill frames — generic but honest (MockBadge shows).
- * Every blank expects the error's correctForm, so the pattern is re-tested
- * even without a live model. */
 export function mockDrills(input: DrillInput): DrillSet {
   const cf = input.correctForm.trim();
   const frames = [

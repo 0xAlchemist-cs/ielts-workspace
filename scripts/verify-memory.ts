@@ -1,7 +1,3 @@
-/** V11 Learning Memory verification — insight birth/death, improvement
- * thresholds, pattern emergence & contradiction, planner/speaking influence,
- * empty state, exam isolation. Isolated temp users; surgical cleanup.
- * Run: npm run test:memory */
 import { eq } from "drizzle-orm";
 import { db } from "../src/db";
 import { chunkEvents, chunks as chunksT, errors as errorsT, learningProfiles, retrievalItems, reviewHistory, users } from "../src/db/schema";
@@ -56,19 +52,16 @@ async function main() {
   const now = Date.now();
   const uids: number[] = [];
 
-  // ── 1 · empty state: no fabricated insight for a fresh learner ────────────
   const fresh = await mkUser("__mem_fresh__");
   uids.push(fresh);
   const mFresh = await buildLearningMemory(fresh);
   check("fresh learner → empty state, no insights", !mFresh.enoughEvidence && mFresh.challenges.length === 0 && mFresh.patterns.length === 0);
 
-  // ── 2 · challenge appears after repeated failure, weakens after success ──
   const u1 = await mkUser("__mem_challenge__");
   uids.push(u1);
   const a1 = await seedChunk(u1, "as a result");
   const a2 = await seedChunk(u1, "the reason is");
   const a3 = await seedChunk(u1, "in contrast");
-  // six failures across three items → production/recognition signals
   for (const it of [a1, a2, a3]) {
     await record(it.rItemId, u1, "production", false, now - 5 * DAY);
     await record(it.rItemId, u1, "production", false, now - 4 * DAY);
@@ -80,7 +73,6 @@ async function main() {
   let m1 = await buildLearningMemory(u1);
   const hadChallenge = m1.enoughEvidence && m1.challenges.some((c) => c.key === "challenge_production");
   check("repeated failures → production challenge appears", hadChallenge, JSON.stringify(m1.challenges.map((c) => c.key)));
-  // sustained success on the same items → challenge weakens (misses cleared)
   for (const it of [a1, a2, a3]) {
     await db.update(retrievalItems).set({
       learningState: { state: "usage", achievedAt: { exposure: 1, understanding: 1, recognition: 1, retrieval: 1, usage: 1 }, contexts: ["reading"], productionHits: 3, productionMisses: 0, contextualHits: 0, contextualMisses: 0 },
@@ -92,43 +84,34 @@ async function main() {
   const stillHas = m1.challenges.some((c) => c.key === "challenge_production");
   check("sustained success → challenge disappears", !stillHas, JSON.stringify(m1.challenges.map((c) => c.key)));
 
-  // ── 3 · improvement needs before/after evidence; one success is not enough ─
   const u2 = await mkUser("__mem_improve__");
   uids.push(u2);
   const b1 = await seedChunk(u2, "take responsibility for");
-  for (let k = 0; k < 4; k++) await record(b1.rItemId, u2, "production", false, now - 20 * DAY); // early misses
-  await record(b1.rItemId, u2, "production", true, now - 1 * DAY); // ONE success
+  for (let k = 0; k < 4; k++) await record(b1.rItemId, u2, "production", false, now - 20 * DAY);
+  await record(b1.rItemId, u2, "production", true, now - 1 * DAY);
   let m2 = await buildLearningMemory(u2);
   check("single success does NOT create improvement", !m2.improvements.some((i) => i.key === "improve_recall"), JSON.stringify(m2.improvements.map((i) => i.key)));
   for (let k = 0; k < 3; k++) await record(b1.rItemId, u2, "production", true, now - 1 * DAY + k * 3600_000);
   m2 = await buildLearningMemory(u2);
   check("sustained recent success → improvement appears", m2.improvements.some((i) => i.key === "improve_recall"), JSON.stringify(m2.improvements.map((i) => i.key)));
 
-  // ── 4 · pattern fade_after_gap (early ok → fail after ≥7d, ≥3 items) ─────
   const u3 = await mkUser("__mem_fade__");
   uids.push(u3);
   const c1 = await seedChunk(u3, "without a second thought");
   const c2 = await seedChunk(u3, "sounded risky");
   const c3 = await seedChunk(u3, "keep up with");
   for (const [i, it] of [c1, c2, c3].entries()) {
-    await record(it.rItemId, u3, "production", true, now - (15 + i) * DAY); // early success
-    await record(it.rItemId, u3, "production", false, now - 1 * DAY); // fail after a long gap
+    await record(it.rItemId, u3, "production", true, now - (15 + i) * DAY);
+    await record(it.rItemId, u3, "production", false, now - 1 * DAY);
   }
   const m3 = await buildLearningMemory(u3);
   check("fade-after-gap pattern emerges (3 items)", m3.patterns.some((p) => p.patternId === "fade_after_gap"), JSON.stringify(m3.patterns.map((p) => p.patternId)));
-  // contradiction: those items now succeed repeatedly → pattern loses its 3-item base
   for (const it of [c1, c2, c3]) {
     await record(it.rItemId, u3, "production", true, now - 0.5 * DAY);
   }
-  // note: history rows persist; fade detection re-checks chronology — latest
-  // success AFTER the fail does not erase the earlier fade, but a fresh memory
-  // build must reflect new successes in improved accuracy, and the P2 pattern
-  // requires early-then-late-fail pairs; with a later success the story is
-  // "recovered" — verify the improvement side responds:
   const m3b = await buildLearningMemory(u3);
   check("recovery visible after contradiction (memory evolves)", m3b.recentlyStrengthened.length >= 1 || m3b.improvements.length >= 1 || m3b.patterns.length >= 1);
 
-  // ── 5 · pattern writing_helps (≥3 items: generation → later success) ─────
   const u4 = await mkUser("__mem_write__");
   uids.push(u4);
   const w1 = await seedChunk(u4, "a breath of fresh air");
@@ -142,11 +125,9 @@ async function main() {
   const m4 = await buildLearningMemory(u4);
   check("writing-helps pattern emerges (3 items)", m4.patterns.some((p) => p.patternId === "writing_helps"), JSON.stringify(m4.patterns.map((p) => p.patternId)));
 
-  // ── 6 · memory → planner: the pattern annotates the plan why ─────────────
   const plan4 = await buildDailyPlan(u4);
   check("planner why-line carries the memory pattern", plan4.budget.whyEn.includes("Writing helps your expressions stick"), plan4.budget.whyEn);
 
-  // ── 7 · memory → speaking: recognise-not-produce biases reason questions ─
   const u5 = await mkUser("__mem_speak__");
   uids.push(u5);
   const s1 = await seedChunk(u5, "on the other hand");
@@ -165,9 +146,6 @@ async function main() {
   const hasRNP = m5.patterns.some((p) => p.patternId === "recognise_not_produce");
   check("recognise-not-produce pattern emerges (5 items)", hasRNP, JSON.stringify(m5.patterns.map((p) => p.patternId)));
   const task = speakingTaskFor("B1");
-  // Date-flake-proof contract: with the "reason" bias the output IS the
-  // reason-tagged question (previously asserted ≠ unbiased, which breaks on
-  // days when the rotation already lands on a why-question — 2026-09-19).
   const withBias = personalizeSpeakingTask(task, "without a second thought", hasRNP ? "reason" : undefined);
   const reasonIdx = task.tags?.findIndex((t) => t === "reason") ?? -1;
   const reasonQ = reasonIdx >= 0 ? task.questions[reasonIdx] : null;
@@ -177,7 +155,6 @@ async function main() {
     `reasonQ=${reasonQ?.slice(0, 40) ?? "none"} withBias=${withBias.slice(0, 40)}`,
   );
 
-  // ── 8 · exam isolation: CET memory never surfaces in IELTS view ──────────
   const cetUser = await mkUser("__mem_cet4__", "cet4");
   uids.push(cetUser);
   const e1 = await seedChunk(cetUser, "as a result");

@@ -1,6 +1,3 @@
-/** Route-body hardening shared by the AI endpoints: malformed JSON → null
- *  (never a 500 from req.json()), string type coercion, and a length cap so
- *  oversized payloads can't ride the paid API. */
 
 export async function readJsonBody<T extends Record<string, unknown>>(req: Request): Promise<T | null> {
   try {
@@ -10,7 +7,6 @@ export async function readJsonBody<T extends Record<string, unknown>>(req: Reque
   }
 }
 
-/** Returns the string field, or null when missing / wrong type / over cap. */
 export function stringField(
   body: Record<string, unknown> | null,
   key: string,

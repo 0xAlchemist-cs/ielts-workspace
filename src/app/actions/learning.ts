@@ -1,38 +1,31 @@
 "use server";
 
-/* ── Learning events, mission steps, external sessions, listening lab persistence ── split from src/app/actions.ts (step-11); the original
- *  module re-exports these unchanged — UI call sites keep working. */
 
 import { revalidatePath } from "next/cache";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { contents, sentences as sentencesT, grammarPatterns, externalSessions } from "@/db/schema";
 import { getCurrentUser } from "@/server/current-user";
-import { getTodayMission, markStepDone, toggleTodayLite } from "@/server/services/mission";
+import { getTodayMission, isMissionStep, markStepDone, toggleTodayLite } from "@/server/services/mission";
 import { findTextMaterial, markContentCompleted, markContentUsed } from "@/server/services/content-selection";
 import { analyzeContent } from "@/server/services/content-analysis";
 import { recordEvent } from "@/server/services/progress";
 import { splitSentences, tokenizeWords } from "@/lib/text";
 import { logChunkEvent } from "@/server/services/events";
 
-// ── Immersion level (topbar quick switch) ──────────────────────────────────
 
 export async function recordExposureAction(contentId: number): Promise<void> {
   const cu = await getCurrentUser();
   if (!cu) return;
   await recordEvent(cu.user.id, "exposure");
-  // Rotation engine: a page entry counts as a "use" (cooldown + novelty).
   await markContentUsed(cu.user.id, contentId);
 }
 
-export async function markStepAction(step: string): Promise<void> {
+export async function markStepAction(step: unknown): Promise<void> {
+  if (!isMissionStep(step)) return;
   const cu = await getCurrentUser();
   if (!cu) return;
-  await markStepDone(
-    cu.user.id,
-    step as "reading" | "listening" | "notice" | "deep" | "retrieval" | "speaking" | "transfer",
-  );
-  // Content-history completion: the mission step's content is now finished.
+  await markStepDone(cu.user.id, step);
   if (step === "reading" || step === "listening") {
     const mission = await getTodayMission(cu.user.id);
     const contentId = mission?.plan[step]?.contentId;
@@ -58,7 +51,6 @@ export async function logEventAction(
   await logChunkEvent(cu.user.id, chunkId, type, detail);
 }
 
-// ── External Learning Hub ──────────────────────────────────────────────────
 
 export async function logExternalSessionAction(input: {
   skill: string;
@@ -83,7 +75,6 @@ export async function logExternalSessionAction(input: {
     recommendedReason: input.recommendedReason?.slice(0, 500) ?? null,
   });
 
-  // Record as a real learning event (exposure only — self-assessment is NOT objective ability)
   await recordEvent(cu.user.id, "exposure");
   revalidatePath("/external");
   revalidatePath("/");
@@ -112,7 +103,6 @@ export async function getExternalSessionsAction(): Promise<
   }));
 }
 
-// ── Grammar / Sentence / Spoken pattern registration ───────────────────────
 
 export async function registerPatternAction(input: {
   pattern: string;
@@ -148,7 +138,6 @@ export async function registerPatternAction(input: {
   return { ok: true };
 }
 
-// ── Listening Lab ────────────────────────────────────────────────────────────
 
 export async function saveMissAction(input: {
   contentId: number;
@@ -182,8 +171,6 @@ export async function saveShadowAction(input: {
   await saveShadowAttempt({ userId: cu.user.id, ...input });
 }
 
-/** Paste-in transcript for real-audio content (e.g. Cambridge MP3 without a
- *  local text layer). Activates the full analysis pipeline on the real audio. */
 export async function attachTranscriptAction(input: {
   contentId: number;
   transcript: string;

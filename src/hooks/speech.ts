@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/* ── TTS: play any sentence with SpeechSynthesis ──────────────────────────── */
 
 export function useSpeech() {
   const [speaking, setSpeaking] = useState(false);
@@ -31,7 +30,6 @@ export function useSpeech() {
   return { speak, stop, speaking, supported };
 }
 
-/* ── STT: Web Speech Recognition for speaking practice ───────────────────── */
 
 type RecognitionState = "idle" | "listening" | "unsupported";
 
@@ -60,7 +58,7 @@ export function useSpeechRecognition() {
       webkitSpeechRecognition?: new () => SpeechRecognitionLike;
     };
     const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
-    if (!Ctor) return; // state already initialises as "unsupported"
+    if (!Ctor) return;
     const rec = new Ctor();
     rec.lang = "en-US";
     rec.continuous = true;
@@ -77,13 +75,11 @@ export function useSpeechRecognition() {
     };
     rec.onend = () => setState("idle");
     rec.onerror = (e) => {
-      // Surface why the session died (mic denied, no device, no speech…) —
       // swallowing this made the recorder look like it "never records".
       if (e.error) setLastError(e.error);
       setState("idle");
     };
     recRef.current = rec;
-    // Feature detection can only happen after mount (browser API check).
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setState("idle");
     return () => {
@@ -134,7 +130,6 @@ export function useVoiceDraft(
   const committedRef = useRef("");
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- external async event (speech result) → state sync
     if (rec.state === "listening") return;
     const final = rec.transcript.trim();
     if (!final || final === committedRef.current) return;
@@ -146,7 +141,6 @@ export function useVoiceDraft(
   return { rec, live };
 }
 
-/* ── Recorder: MediaRecorder for shadowing A/B compare ────────────────────── */
 
 export function useRecorder() {
   const [recording, setRecording] = useState(false);

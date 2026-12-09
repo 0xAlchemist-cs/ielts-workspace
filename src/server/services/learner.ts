@@ -1,22 +1,3 @@
-/* ── Learner — one read per table per decision pass ────────────────────────
- * The engines used to run their own `db.select()` for the same handful of
- * learner tables, so a single Today-page load read learning_profiles five
- * times and chunks twenty-six times. A Learner is the fix: a memoised view of
- * ONE learner's evidence. Nothing is loaded until an engine asks for it; once
- * loaded, a table is not read again for the life of the object.
- *
- * Contract
- *  · a Learner is a READ pass — create it, run engines, drop it. After any
- *    write, start a new one; `learner(userId)` never caches across passes.
- *  · engines accept a LearnerRef: a userId (fresh, private pass) or an
- *    existing Learner (shared pass). An orchestrator that runs several
- *    engines creates ONE Learner and hands it to all of them.
- *  · row order is PINNED to what the engines already depended on (stable-sort
- *    ties, first-match picks), so a new index can never reshuffle a decision.
- *
- * The decision rules themselves are pure and live outside this module
- * (src/lib/focus-policy, src/lib/error-lifecycle), so they are unit-tested
- * without a database; a Learner only carries the evidence they read. */
 
 import { and, desc, eq, gte, type SQLWrapper } from "drizzle-orm";
 import { db, schema } from "@/db";
@@ -27,7 +8,6 @@ export type ChunkEvent = typeof schema.chunkEvents.$inferSelect;
 export type ListeningMiss = typeof schema.listeningMisses.$inferSelect;
 export type ContentHistoryRow = typeof schema.contentHistory.$inferSelect;
 export type ReviewRow = typeof schema.reviewHistory.$inferSelect;
-/** The evidence slice of a graded speaking/writing attempt. */
 export interface AttemptRow {
   feedback: unknown;
   scores: unknown;
@@ -35,22 +15,15 @@ export interface AttemptRow {
 }
 export type AttemptKind = "speaking" | "writing";
 
-/** How many graded attempts a decision looks at, per skill. */
 export const ATTEMPT_WINDOW = 10;
 
 export interface Learner {
   readonly userId: number;
-  /** the learning-profile row (daily minutes, CEFR, target band) */
   profile(): Promise<LearningProfile | undefined>;
-  /** every retrieval item, earliest due first (ties: id) */
   items(): Promise<RetrievalItem[]>;
-  /** the personal expression bank (corpus rows excluded), id order */
   chunks(): Promise<Chunk[]>;
-  /** the personal vocabulary, headword order */
   vocab(): Promise<Vocabulary[]>;
-  /** the whole error bank, most-recurring first (ties: category, id) */
   errors(): Promise<ErrorRow[]>;
-  /** the whole chunk-event ledger */
   events(): Promise<ChunkEvent[]>;
   listeningMisses(): Promise<ListeningMiss[]>;
   /** every content-history row (what was opened, when, how often), id order */
@@ -58,18 +31,14 @@ export interface Learner {
   /** review rows with createdAt ≥ sinceMs, oldest first. A wider window
    *  already loaded serves narrower windows. */
   reviews(sinceMs: number): Promise<ReviewRow[]>;
-  /** the newest `limit` review rows, newest first */
   latestReviews(limit: number): Promise<ReviewRow[]>;
-  /** createdAt of the newest review, null when the learner never reviewed */
   lastReviewAt(): Promise<number | null>;
-  /** the newest ATTEMPT_WINDOW graded attempts of one kind, newest first */
   latestAttempts(kind: AttemptKind): Promise<AttemptRow[]>;
   recentObjectiveEvidence(): Promise<NonNullable<ReturnType<typeof practiceEvidence>>[]>;
   /** chunks with ≥1 successful retention check across the whole history */
   retainedChunkIds(): Promise<Set<number>>;
 }
 
-/** A userId (fresh pass) or an existing Learner (shared pass). */
 export type LearnerRef = number | Learner;
 
 export const asLearner = (ref: LearnerRef): Learner => (typeof ref === "number" ? learner(ref) : ref);
@@ -77,7 +46,6 @@ export const asLearner = (ref: LearnerRef): Learner => (typeof ref === "number" 
 const sinceRows = <T extends { createdAt: number }>(rows: T[], sinceMs: number) =>
   rows.filter((r) => r.createdAt >= sinceMs);
 
-/** Production adapter: every loader is one pinned query. */
 export function learner(userId: number, loadedProfile?: LearningProfile): Learner {
   const mine = (table: { userId: unknown }) => eq(table.userId as unknown as SQLWrapper, userId);
   const once = <T>(load: () => Promise<T>) => {

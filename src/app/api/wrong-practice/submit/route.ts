@@ -3,9 +3,6 @@ import { getUserIdOrNull } from "@/server/current-user";
 import { badRequest, readJsonBody } from "@/lib/request";
 import { submitWrongPractice } from "@/server/services/wrong-practice";
 
-/** POST /api/wrong-practice/submit {sessionId, errorId, stage, response} —
- *  one engine-graded attempt (correct/partial/incorrect). Duplicate stages
- *  and out-of-order transfers are rejected; the original error is untouched. */
 
 export async function POST(req: Request) {
   const userId = await getUserIdOrNull();

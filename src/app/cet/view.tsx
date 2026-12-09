@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { BookOpen, Check, Headphones, PenLine, RotateCcw, X } from "lucide-react";
 import { T, useBilingual } from "@/components/i18n";
 import { btn } from "@/components/ui";
@@ -16,9 +15,6 @@ interface AiFeedback {
   isMock: boolean;
 }
 
-/* ── CET written-test practice shell — one task at a time, honest scoring ───
- * Learning mode: transcripts + retry. Exam mode: no hints, one submission.
- * Scores are raw counts only — never official CET score conversions. */
 
 const SECTIONS: { key: string; en: string; zh: string; icon: typeof BookOpen }[] = [
   { key: "listening", en: "Listening", zh: "听力", icon: Headphones },
@@ -40,7 +36,6 @@ interface GradeResult {
 
 export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks: CetTaskRow[] }) {
   const bilingual = useBilingual();
-  const router = useRouter();
   const [section, setSection] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("learning");
   const [activeTask, setActiveTask] = useState<CetTaskRow | null>(null);
@@ -67,7 +62,6 @@ export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks:
         body: JSON.stringify({ taskId: activeTask.id, mode, responses, freeText: freeText || undefined }),
       });
       setResult(await res.json());
-      // writing/translation in learning mode: fetch AI practice feedback
       if (
         (activeTask.section === "writing" || activeTask.section === "translation") &&
         mode === "learning" &&
@@ -109,12 +103,11 @@ export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks:
     setReviseText("");
   };
 
-  // ── Exam Mode: start/resume the DB-backed session ───────────────────────
   const startExam = async () => {
     const res = await fetch("/api/cet/exam", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phase: "start", testMode: true }), // test mode for timers under 30s each
+      body: JSON.stringify({ phase: "start", testMode: true }),
     });
     const data = await res.json();
     if (data.session) {
@@ -159,7 +152,6 @@ export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks:
     }
   };
 
-  // ── Exam result view (all sections done) ────────────────────────────────
   if (mode === "exam" && examSession?.submitted) {
     return (
       <div className="shell-wide">
@@ -183,7 +175,6 @@ export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks:
     );
   }
 
-  // ── task view ────────────────────────────────────────────────────────────
   if (activeTask) {
     const isObjective = activeTask.section === "reading" || activeTask.section === "listening";
     const showTranscript = mode === "learning" && activeTask.section === "listening" && activeTask.content;
@@ -202,7 +193,6 @@ export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks:
           </div>
         </header>
 
-        {/* V12.2.1: exam-mode section timer — server-clock, auto-advance at 0 */}
         {mode === "exam" && examSession && (
           <div className="mb-5">
             <SectionTimer session={examSession} onExhausted={() => void advanceExamSection(true)} />
@@ -324,7 +314,6 @@ export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks:
                 </div>
               )}
 
-              {/* V12.2.1: AI Practice Feedback — never an official score */}
               {aiLoading && (
                 <div className="rounded-xl bg-surface-2 px-5 py-4">
                   <p className="text-[13.5px] font-medium text-ink">
@@ -372,7 +361,6 @@ export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks:
                       </ul>
                     </div>
                   )}
-                  {/* Revise: apply the feedback yourself */}
                   <p className="mt-4 t-caption"><T en="Revise — apply the targets yourself" zh="修改——自己落实这些目标" /></p>
                   <textarea
                     value={reviseText}
@@ -395,7 +383,6 @@ export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks:
                 </div>
               )}
 
-              {/* exam-mode advance (manual submit = move to next section) */}
               {mode === "exam" && examSession && (
                 <button
                   type="button"
@@ -422,7 +409,6 @@ export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks:
     );
   }
 
-  // ── section overview ─────────────────────────────────────────────────────
   return (
     <div className="shell-wide">
       <header className="mb-6">
@@ -466,7 +452,6 @@ export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks:
         </span>
       </div>
 
-      {/* exam mode = one sequential flow, no section cards */}
       {mode === "exam" && examSession ? (
         <div className="card-specular rounded-card bg-surface p-6">
           <SectionTimer session={examSession} onExhausted={() => void advanceExamSection(true)} />

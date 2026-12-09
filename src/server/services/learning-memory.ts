@@ -1,11 +1,6 @@
 import type { RetrievalItem } from "@/db/schema";
 import { asLearner, type LearnerRef } from "@/server/services/learner";
 
-/* ── Personal Learning Memory (V11) — derived, evidence-backed, human ───────
- * No new tables: everything computes from existing evidence on demand. Every
- * insight carries counted evidence (shown as human "Why?" text plus a hidden
- * developer explanation). Below-threshold evidence produces NO insight — an
- * honest empty state instead. Per-profile by construction (V8 user isolation). */
 
 const DAY = 86_400_000;
 
@@ -20,8 +15,8 @@ export interface Insight {
   key: string;
   title: { en: string; zh: string };
   desc: { en: string; zh: string };
-  why: { en: string; zh: string }; // level-2 drill-down, counted
-  evidence: EvidenceRow[]; // level-3, learner-friendly
+  why: { en: string; zh: string };
+  evidence: EvidenceRow[];
   devExplanation: { evidence: string[]; confidence: number; updatedAt: number };
 }
 
@@ -49,7 +44,6 @@ export interface LearningMemory {
   timeline: TimelineEntry[];
 }
 
-/* Category → human challenge labels (errors table categories) */
 const CATEGORY_LABEL: Record<string, { en: string; zh: string }> = {
   preposition: { en: "Using prepositions accurately", zh: "准确使用介词" },
   grammar: { en: "Grammar accuracy", zh: "语法准确性" },
@@ -77,7 +71,6 @@ function mkInsight(
   };
 }
 
-/** Build the learner-readable memory from real evidence. */
 export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemory> {
   const L = asLearner(ref);
   const now = Date.now();
@@ -88,9 +81,6 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
     L.events(),
     L.chunks(),
   ]);
-  // Challenges are the mistakes STILL failing — an improving/stable error is
-  // on its way out and shows up under improvements instead. Id order keeps
-  // the first-seen category order the old (user_id, status) scan produced.
   const errorRows = allErrors.filter((e) => e.status === "active").sort((a, b) => a.id - b.id);
   const events30 = events.filter((e) => e.createdAt >= now - 30 * DAY);
 
@@ -116,8 +106,6 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
   };
   if (!memory.enoughEvidence) return memory;
 
-  /* ── Challenges ─────────────────────────────────────────────────────────── */
-  // 1. recurring errors by category (occurrenceCount ≥ 2)
   const byCategory = new Map<string, { count: number; examples: typeof errorRows }>();
   for (const e of errorRows) {
     const c = byCategory.get(e.category) ?? { count: 0, examples: [] };
@@ -145,7 +133,6 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
     );
   }
 
-  // 2. production weakness across chunks (productionMisses > hits, ≥3 items)
   const productionWeak = chunkItems.filter((i) => {
     const ls = i.learningState;
     return ls && ls.productionMisses > ls.productionHits && ls.productionMisses >= 1;
@@ -168,7 +155,6 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
     );
   }
 
-  // 3. forgetting cluster
   const forgetting = items.filter((i) => i.forgettingDetected === 1);
   if (forgetting.length >= 2) {
     memory.challenges.push(
@@ -189,7 +175,6 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
   }
   memory.challenges = memory.challenges.slice(0, 4);
 
-  /* ── Improvements (before/after windows, ≥3 attempts each side) ────────── */
   const cutoff = now - 14 * DAY;
   const early = history.filter((h) => h.createdAt < cutoff);
   const late = history.filter((h) => h.createdAt >= cutoff);
@@ -215,7 +200,6 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
       );
     }
   }
-  // errors recovering: ≥3 recent successful attempts on a previously-failing item
   for (const [itemId, rows] of historyByItem) {
     const item = itemById.get(itemId);
     if (!item || item.itemType !== "error") continue;
@@ -236,10 +220,9 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
           0.85,
         ),
       );
-      break; // one representative is enough
+      break;
     }
   }
-  // retention reached
   const retained = chunkItems.filter((i) => i.learningState?.state === "retention");
   if (retained.length >= 2) {
     memory.improvements.push(
@@ -260,7 +243,6 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
   }
   memory.improvements = memory.improvements.slice(0, 4);
 
-  /* ── Still unstable: improving population + forgetting overlap ─────────── */
   if (late.length >= 3 && forgetting.length >= 2) {
     memory.unstable.push(
       mkInsight(
@@ -279,8 +261,6 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
     );
   }
 
-  /* ── Patterns (thresholds enforced; absent evidence → absent pattern) ──── */
-  // P1: writing use followed by successful retrieval (≥3 distinct items)
   const writtenThenOk: number[] = [];
   for (const ev of events30) {
     if (ev.type !== "generation_pass" && ev.type !== "ielts_use") continue;
@@ -305,7 +285,6 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
     });
   }
 
-  // P2: early success → fail after ≥7d gap (≥3 items)
   const fadeItems = chunkItems.filter((i) => {
     const rows = historyByItem.get(i.id) ?? [];
     if (rows.length < 2) return false;
@@ -333,7 +312,6 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
     });
   }
 
-  // P3: recognise-but-not-produce (≥5 items, recognition ≥60% & production ≤40%)
   const recRows = history.filter((h) => h.mode === "recognition");
   const prodRows = history.filter((h) => h.mode === "production" || h.mode === "cued_recall");
   if (recRows.length >= 5 && prodRows.length >= 5) {
@@ -354,7 +332,6 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
     }
   }
 
-  /* ── Recently strengthened (last 7 days) ─────────────────────────────────── */
   const recentOk = new Map<number, number>();
   for (const h of history) {
     if (h.createdAt < now - 7 * DAY || !h.correct) continue;
@@ -379,7 +356,6 @@ export async function buildLearningMemory(ref: LearnerRef): Promise<LearningMemo
     })
     .filter((x): x is StrengthenedItem => x !== null);
 
-  /* ── Timeline: meaningful changes this week (story, not clicks) ────────── */
   const weekAgo = now - 7 * DAY;
   const learnedThisWeek = chunkTexts.filter((c) => {
     const item = chunkItemByChunk.get(c.id);

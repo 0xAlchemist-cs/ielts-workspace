@@ -155,7 +155,6 @@ export async function buildProgressCharts(ref: LearnerRef, exam: ExamProfile): P
     days.push({ date, count: countsByDay.get(date) ?? 0, future: date > today });
   }
   const total = days.reduce((a, d) => a + d.count, 0);
-  // streaks run over the days that happened — the rest of the week is not a gap
   const streaks = activityStreaks(days.filter((d) => !d.future));
   const activity: ActivityHeatmap = {
     days,
@@ -172,7 +171,7 @@ export async function buildProgressCharts(ref: LearnerRef, exam: ExamProfile): P
   const ladder: readonly string[] = LEARNING_STATES;
   for (const it of items) {
     const raw = it.learningState?.state;
-    const state = raw && ladder.includes(raw) ? raw : "exposure"; // a row without a state sits at the bottom rung
+    const state = raw && ladder.includes(raw) ? raw : "exposure";
     counts.set(state, (counts.get(state) ?? 0) + 1);
   }
   const memory: MemoryStage[] = LEARNING_STATES.map((state) => ({

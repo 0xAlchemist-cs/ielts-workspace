@@ -5,9 +5,6 @@ import { addError } from "@/server/services/bank";
 import { recordEvent } from "@/server/services/progress";
 import type { CetSection } from "@/db/schema";
 
-/* ── V12.2 CET written-test task engine — one shared engine, two configs ────
- * Sections per the official syllabus: 写作|听力|阅读|翻译 (weights 15/35/35/15).
- * Practice results are raw counts — NEVER converted to official CET scores. */
 
 export interface CetQuestion {
   question: string;
@@ -65,12 +62,10 @@ export async function loadCetTasks(
 export interface CetGradeResult {
   correctCount: number;
   total: number;
-  /** raw correct/total — the ONLY score language; no official conversion */
   line: { en: string; zh: string };
   wrongItems: { question: string; yourAnswer: string; answer: string }[];
 }
 
-/** Grade an objective (reading/listening) attempt. */
 export function gradeObjective(
   task: CetTaskRow,
   responses: Record<string, string>,
@@ -91,14 +86,11 @@ export function gradeObjective(
   };
 }
 
-/** Persist an attempt + feed shared Learning Memory / Error Bank.
- * Errors bank only genuinely-wrong objective items (with exam context). */
 export async function submitCetAttempt(input: {
   userId: number;
   taskId: number;
   mode: "learning" | "exam";
   responses: Record<string, string>;
-  /** translation/writing free-text answer */
   freeText?: string;
 }): Promise<CetGradeResult | { submitted: true; note: { en: string; zh: string } }> {
   const [task] = await db.select().from(cetTasks).where(eq(cetTasks.id, input.taskId)).limit(1);
@@ -120,7 +112,6 @@ export async function submitCetAttempt(input: {
 
   if (isObjective) {
     const graded = gradeObjectiveRow(task, input.responses);
-    // bank genuinely-wrong items as errors with exam context (max 3 per attempt)
     for (const w of graded.wrongItems.slice(0, 3)) {
       await addError(input.userId, {
         category: "vocabulary",
@@ -138,7 +129,6 @@ export async function submitCetAttempt(input: {
     };
   }
 
-  // writing/translation: free text recorded for AI review; honest note
   return {
     submitted: true,
     note: {

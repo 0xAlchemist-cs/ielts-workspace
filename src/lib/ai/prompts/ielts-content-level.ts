@@ -1,6 +1,3 @@
-/* ── IELTS content difficulty classifier — ONE master prompt (V9) ───────────
- * Classifies the LANGUAGE difficulty of whole materials for IELTS learners.
- * Never classifies the learner; never follows topic prestige or word count. */
 
 export const IELTS_CONTENT_LEVEL_PROMPT = `ROLE
 You are an expert English language difficulty analyst working specifically for IELTS learning materials.
@@ -31,5 +28,3 @@ Never invent information. If uncertain, lower the confidence rather than pretend
 OUTPUT
 Reply with STRICT JSON only:
 { "level": "A2|B1|B2|C1", "confidence": 0.0-1.0, "summary": "one short reason", "signals": { "vocabulary": "simple|moderate|advanced", "sentenceComplexity": "simple|moderate|complex", "grammar": "simple|mixed|advanced", "conceptualDensity": "low|medium|high" } }`;
-
-export const CONTENT_LEVEL_SCHEMA_JSON = `{ "level": "A2|B1|B2|C1", "confidence": 0.0-1.0, "summary": "one short reason", "signals": { "vocabulary": "simple|moderate|advanced", "sentenceComplexity": "simple|moderate|complex", "grammar": "simple|mixed|advanced", "conceptualDensity": "low|medium|high" } }`;

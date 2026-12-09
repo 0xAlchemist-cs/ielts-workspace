@@ -1,20 +1,17 @@
 import { DEEP_NOTES, genericNotes } from "@/lib/analyses";
-import { gradeRetrieval } from "@/lib/grading";
 import { lookupGlossary } from "@/lib/glossary";
 import { contentTokens, normalizeText, splitSentences, tokenizeWords, wordTokens } from "@/lib/text";
 import type {
   ParaphraseFeedback,
-  RetrievalGrade,
   SentenceAnalysis,
   SpeakingFeedback,
   TutorReply,
   WordAnalysis,
   WritingFeedback,
 } from "@/lib/types";
-import type { AIProvider, MatchedChunkHint, ParaphraseInput, RetrievalInput, SentenceInput, SpeakingInput, TutorInput, WordInput, WritingInput } from "@/lib/ai/provider";
+import { mockDrills } from "@/lib/ai/mock-drills";
+import type { AIProvider, MatchedChunkHint, ParaphraseInput, SentenceInput, SpeakingInput, TutorInput, WordInput, WritingInput } from "@/lib/ai/provider";
 
-// ── Deterministic offline provider ──────────────────────────────────────────
-// Every response is honestly labelled isMock; UI shows a small "Mock AI" badge.
 
 interface ErrorPattern {
   re: RegExp;
@@ -78,7 +75,6 @@ function round5(n: number): number {
   return Math.round(n * 2) / 2;
 }
 
-// ── word ────────────────────────────────────────────────────────────────────
 
 async function mockWord(input: WordInput): Promise<WordAnalysis> {
   const hit = lookupGlossary(input.word);
@@ -114,7 +110,6 @@ async function mockWord(input: WordInput): Promise<WordAnalysis> {
   };
 }
 
-// ── sentence ────────────────────────────────────────────────────────────────
 
 function buildChunkAnalysis(input: SentenceInput, hint: MatchedChunkHint): SentenceAnalysis {
   const notes = DEEP_NOTES[hint.text] ?? genericNotes(hint.text, hint.meaningEn);
@@ -180,18 +175,12 @@ async function mockSentence(input: SentenceInput): Promise<SentenceAnalysis> {
   return genericSentenceAnalysis(input);
 }
 
-// ── retrieval / speaking / writing / paraphrase / tutor ─────────────────────
-
-async function mockRetrieval(input: RetrievalInput): Promise<RetrievalGrade> {
-  return gradeRetrieval(input.target, input.userResponse);
-}
 
 async function mockSpeaking(input: SpeakingInput): Promise<SpeakingFeedback> {
   const t = input.transcript.trim();
   const words = tokenizeWords(t);
   const norm = normalizeText(t);
 
-  // chunk usage (regex tolerates inflections)
   const { CHUNK_DETECT } = await import("@/lib/chunk-detect");
   const chunksUsed = input.targetChunks.map((text) => ({
     text,
@@ -199,7 +188,6 @@ async function mockSpeaking(input: SpeakingInput): Promise<SpeakingFeedback> {
   }));
   const usedCount = chunksUsed.filter((c) => c.used).length;
 
-  // error detection (cap at 2, by priority)
   const found = ERROR_PATTERNS.filter((p) => p.re.test(t));
   const recentMissed = input.recentErrors.filter(
     (e) => norm.includes(normalizeText(e.wrong)),
@@ -221,12 +209,10 @@ async function mockSpeaking(input: SpeakingInput): Promise<SpeakingFeedback> {
     .sort((a, b) => a.priority.localeCompare(b.priority))
     .slice(0, 2);
 
-  // overused words
   const freq = new Map<string, number>();
   for (const w of contentTokens(t)) freq.set(w, (freq.get(w) ?? 0) + 1);
   const overused = [...freq.entries()].filter(([, n]) => n >= 4).map(([w]) => w).slice(0, 3);
 
-  // "I think" repetition
   const thinkCount = (t.match(/\bI think\b/gi) ?? []).length;
   const paraphraseOps: string[] = [];
   if (thinkCount >= 2) paraphraseOps.push("I think ×" + thinkCount + " → vary with 'from my perspective', 'it seems to me'");
@@ -282,7 +268,6 @@ async function mockWriting(input: WritingInput): Promise<WritingFeedback> {
   const isTask2 = !/task 1|letter|general/i.test(input.prompt) || /250 words/.test(input.prompt);
   const target = isTask2 ? 250 : 150;
 
-  // ── Chunk detection ──────────────────────────────────────────────────────
   const { CHUNK_DETECT } = await import("@/lib/chunk-detect");
   const usedChunks: string[] = [];
   for (const [chunkText, re] of Object.entries(CHUNK_DETECT)) {
@@ -292,10 +277,8 @@ async function mockWriting(input: WritingInput): Promise<WritingFeedback> {
   const targetedUsed = targetedChunks.filter((t) => usedChunks.includes(t));
   const targetedMissed = targetedChunks.filter((t) => !usedChunks.includes(t));
 
-  // ── Error patterns ───────────────────────────────────────────────────────
   const foundErrors = ERROR_PATTERNS.filter((p) => p.re.test(text));
 
-  // ── Rewrite tasks: top 3-5 issues, user fixes BEFORE seeing "better" ────
   const rewriteTasks: WritingFeedback["rewriteTasks"] = [];
   let taskId = 0;
   for (const p of foundErrors.slice(0, 2)) {
@@ -344,7 +327,6 @@ async function mockWriting(input: WritingInput): Promise<WritingFeedback> {
     });
   }
 
-  // ── Comparisons for display ──────────────────────────────────────────────
   const comparisons: WritingFeedback["comparisons"] = [];
   for (const v of VAGUE_UPGRADES) {
     const m = text.match(v.re);
@@ -355,13 +337,11 @@ async function mockWriting(input: WritingInput): Promise<WritingFeedback> {
 
   const connectors = (text.match(/\b(however|therefore|in addition|for example|furthermore|moreover|although|in contrast|as a result)\b/gi) ?? []).length;
 
-  // ── Sentence variety score ───────────────────────────────────────────────
   const lengths = sents.map((s) => tokenizeWords(s).length);
   const maxLen = Math.max(...lengths, 1);
   const minLen = Math.min(...lengths, 1);
   const sentenceVariety = clamp(Math.round(((maxLen - minLen) / Math.max(maxLen, 1)) * 50 + variety * 50), 0, 100);
 
-  // ── Paraphrasing score ───────────────────────────────────────────────────
   const promptWords = new Set(contentTokens(input.prompt));
   const textWords = new Set(contentTokens(text));
   let promptOverlap = 0;
@@ -390,7 +370,6 @@ async function mockWriting(input: WritingInput): Promise<WritingFeedback> {
   if (targetedUsed.length > 0) diagnosis.push(`Positive: you used ${targetedUsed.length} targeted expression(s) — keep transferring them.`);
   if (!diagnosis.length) diagnosis.push("No major structural issues detected offline — connect a real provider for a true examiner read.");
 
-  // ── Language Acquisition Report ──────────────────────────────────────────
   const acquisition: WritingFeedback["acquisition"] = {
     activeItemsUsed: targetedUsed.map((t) => ({ text: t, itemId: 0, wasTargeted: true })),
     successfulRetrievals: targetedUsed,
@@ -429,7 +408,6 @@ async function mockParaphrase(input: ParaphraseInput): Promise<ParaphraseFeedbac
 
   const srcLower = input.source.toLowerCase();
   let copied = 0;
-  const resLower = input.userParaphrase.toLowerCase();
   for (let i = 0; i < res.length - 2; i++) {
     const gram = res.slice(i, i + 3).join(" ");
     if (srcLower.includes(gram)) copied++;
@@ -477,7 +455,7 @@ export const mockProvider: AIProvider = {
   isMock: true,
   word: mockWord,
   sentence: mockSentence,
-  retrieval: mockRetrieval,
+  drills: async (input) => mockDrills(input),
   speaking: mockSpeaking,
   writing: mockWriting,
   paraphrase: mockParaphrase,

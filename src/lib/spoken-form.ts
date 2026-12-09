@@ -1,9 +1,6 @@
 import { contentTokens } from "@/lib/text";
 import type { SpeechPhenomenon } from "@/lib/types";
 
-/* ── Spoken-English analyzer: Written ↔ Natural speech ─────────────────────
- * Deterministic transform + annotation. Honest scope: this describes WHAT
- * happens in fast speech; it does not analyse any actual recording. */
 
 interface Reduction {
   re: RegExp;
@@ -32,15 +29,12 @@ const REDUCTIONS: Reduction[] = [
 
 const WEAK_WORDS = new Set(["to", "for", "can", "and", "of", "at", "a", "the", "is", "are", "was", "that", "have", "has"]);
 
-/** Written sentence → its natural fast-speech shape. */
 export function naturalForm(sentence: string): string {
   let s = sentence;
   for (const r of REDUCTIONS) s = s.replace(r.re, r.spoken);
-  // consonant-vowel linking hint: pick it up → pick‿it‿up is too noisy; keep reductions only
   return s;
 }
 
-/** Auto-annotate phenomena for any sentence (imported/real-audio content). */
 export function autoPhenomena(sentence: string): SpeechPhenomenon[] {
   const out: SpeechPhenomenon[] = [];
   for (const r of REDUCTIONS) {
@@ -49,7 +43,6 @@ export function autoPhenomena(sentence: string): SpeechPhenomenon[] {
       out.push({ type: "reduction", span: r.span, spoken: r.spoken, note: r.note });
     }
   }
-  // weak forms: unstressed function words between content words
   const words = sentence.split(/\b/);
   for (const w of words) {
     const lw = w.toLowerCase();
@@ -60,10 +53,9 @@ export function autoPhenomena(sentence: string): SpeechPhenomenon[] {
         spoken: `/${schwaOf(lw)}/`,
         note: `'${lw}' is unstressed here — it shrinks to a schwa, not the full vowel you learned.`,
       });
-      break; // one example is enough per sentence
+      break;
     }
   }
-  // linking: word ending in consonant followed by word starting with a vowel
   const link = sentence.match(/\b([a-z]+[^aeiou\s])\s+([aeiou][a-z]*)\b/i);
   if (link) {
     out.push({
@@ -81,7 +73,6 @@ function schwaOf(w: string): string {
   return map[w] ?? "ə";
 }
 
-/** Stress skeleton: content words carry the beat. */
 export function stressLine(sentence: string): { display: string; stressed: string[] } {
   const stressed = contentTokens(sentence).slice(0, 4);
   const display = sentence
@@ -94,7 +85,6 @@ export function stressLine(sentence: string): { display: string; stressed: strin
   return { display, stressed };
 }
 
-/** Simple, honest intonation description. */
 export function intonationOf(sentence: string): { contour: "rising" | "falling"; note: string } {
   const trimmed = sentence.trim();
   if (trimmed.endsWith("?")) {

@@ -21,7 +21,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className="h-full antialiased" data-scroll-behavior="smooth">
       <body className="min-h-full">
-        {/* set theme class + font zoom before first paint — no flash of wrong mode */}
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: FONT_ZOOM_SCRIPT }} />
         <ImmersionProvider level={cu?.profile.immersionLevel ?? 1}>

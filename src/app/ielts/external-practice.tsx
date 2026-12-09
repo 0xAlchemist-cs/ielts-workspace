@@ -4,11 +4,6 @@ import { ArrowDown, FileUp, Globe, Headphones, Layers, Mic, PenLine } from "luci
 import { T } from "@/components/i18n";
 import { EXTERNAL_COACH_URL, IELTSCB_READING_URL, IELTSCB_URL } from "@/lib/external-coaches";
 
-/* ── V14.2 External Practice — the product's front door for real exams.
- *    Narrative: 真题在外部完成，能力在工作区沉淀 (practice outside, ability
- *    settles here). Every external link opens a NEW tab so this workspace
- *    page is never navigated away from. URLs come from existing config only
- *    (external-coaches.ts) — nothing invented. */
 
 const ENTRIES: {
   key: string;
@@ -18,7 +13,6 @@ const ENTRIES: {
   noteEn: string;
   noteZh: string;
   url: string;
-  /** internal = a workspace route (Writing Lab), not an external site */
   internal?: boolean;
 }[] = [
   {
@@ -84,7 +78,6 @@ export function ExternalPractice() {
             />
           </p>
         </div>
-        {/* primary CTAs: go do real exams (new tab) / import a report */}
         <div className="flex items-center gap-2.5">
           <a
             href={IELTSCB_READING_URL}
@@ -105,7 +98,6 @@ export function ExternalPractice() {
         </div>
       </div>
 
-      {/* the round-trip flow, stated once, plainly */}
       <p className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-ink-3">
         <T en="外部完成练习" zh="外部完成练习" />
         <ArrowDown size={11} className="-rotate-90" />

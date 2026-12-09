@@ -2,11 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { updateProfileAction } from "@/app/actions";
-import {
-  grammarWeaknessOptions,
-  listeningWeaknessOptions,
-  speakingWeaknessOptions,
-} from "@/lib/banks";
 import { Badge, Card, ProgressBar, Sparkline, Stat, btn, inputCls } from "@/components/ui";
 import { EvidenceFunnel } from "@/components/funnel";
 import { readinessStateText, type ReadinessSnapshot, type SkillReadiness } from "@/lib/readiness-types";
@@ -15,7 +10,7 @@ import { T, useBilingual } from "@/components/i18n";
 import { plural } from "@/lib/plural";
 import type { CEFR, MissionCounters } from "@/lib/types";
 import type { DailyEvidence } from "@/server/services/progress";
-import type { FullLearningProfile, ErrorPattern } from "@/server/services/learning-profile";
+import type { FullLearningProfile } from "@/server/services/learning-profile";
 import type { SkillTrend } from "@/lib/types";
 import { MemoryInsights, type LearningMemory } from "./memory-insights";
 
@@ -40,12 +35,8 @@ interface ProfileData {
   cefr: CEFR;
   immersionLevel: number;
   dailyMinutes: number;
-  grammarWeaknesses: string[];
-  speakingWeaknesses: string[];
-  listeningWeaknesses: string[];
 }
 
-const fmtScore = (n: number) => (n === 0 ? "—" : String(n));
 
 export function ProfileView({
   profile,
@@ -78,13 +69,8 @@ export function ProfileView({
 }) {
   const bilingual = useBilingual();
   const [immersion, setImmersion] = useState(profile.immersionLevel);
-  const [grammar, setGrammar] = useState(new Set(profile.grammarWeaknesses));
-  const [speakingW, setSpeakingW] = useState(new Set(profile.speakingWeaknesses));
-  const [listeningW, setListeningW] = useState(new Set(profile.listeningWeaknesses));
   const [saved, setSaved] = useState(false);
   const [drillDown, setDrillDown] = useState<string | null>(null);
-  // numbers disclosure — statements & focus stay visible; charts/metrics open
-  // only when asked (persisted, so a data-curious learner never re-opens twice)
   const [showNumbers, setShowNumbers] = useState(false);
   useEffect(() => {
     if (localStorage.getItem("pf-numbers") === "1") {
@@ -103,15 +89,12 @@ export function ProfileView({
     });
   };
 
-  // Sidebar "Progress" lands on /profile#trajectory — Next doesn't reliably
-  // scroll to the anchor on cross-page navigation, so do it once on mount.
   useEffect(() => {
     if (window.location.hash === "#trajectory") {
       document.getElementById("trajectory")?.scrollIntoView({ behavior: "smooth" });
     }
   }, []);
 
-  const fmtScore = (n: number) => n === 0 ? "—" : n;
 
   return (
     <div>
@@ -137,9 +120,6 @@ export function ProfileView({
         </div>
       </header>
 
-      {/* ── V12.1: Current goal + readiness — the answer to "how close am I?" ──
-       * lightweight: goal line, per-skill human states with Why, today's
-       * priority. No scores unless band-backed, no dashboard. */}
       {readiness && (
         <div className="mb-6 rounded-2xl bg-surface px-6 py-5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -172,9 +152,6 @@ export function ProfileView({
         </div>
       )}
 
-      {/* Today — the evidence layer that used to live on the homepage:
-       * real counts from real events, plus the honest funnel. (inside the
-       * numbers disclosure: statements + focus stay above it) */}
       {showNumbers && (() => {
         const lines: { en: string; zh: string }[] = [];
         if (evidence.activated > 0)
@@ -210,8 +187,6 @@ export function ProfileView({
         );
       })()}
 
-      {/* Who am I as a learner — meaningful statements first, numbers only as
-       * supporting evidence (spec: prefer sentences over percentages) */}
       {(() => {
         const named: [string, number | null, { en: string; zh: string }][] = [
           ["listening", profile.ieltsListening, { en: "Listening", zh: "听力" }],
@@ -238,9 +213,6 @@ export function ProfileView({
             });
           }
         }
-        // the raw weakest-link evidence ("1 word in personal vocabulary")
-        // reads like engine output — the actionable version already lives in
-        // the "What to focus on" card below, so it is not repeated here
         if (!stmts.length) return null;
         return (
           <div className="mb-6 rounded-2xl bg-surface px-6 py-5">
@@ -272,7 +244,6 @@ export function ProfileView({
         </div>
       )}
 
-      {/* Overall metrics — first block of the numbers disclosure */}
       {showNumbers && (
         <>
       <div className="mb-6 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
@@ -283,7 +254,6 @@ export function ProfileView({
         <Stat label="Ledger events" labelZh="学习台账事件" value={fullProfile.totalEvents} sub={bilingual ? "复习、表达使用与漏听诊断" : "Reviews, usage and diagnosed misses"} />
       </div>
 
-      {/* Four skills with drill-down */}
       <div className="mb-6 grid gap-4 lg:grid-cols-2">
         <SkillCard title="Listening" zh="听力" dimensions={fullProfile.listening} onDrill={setDrillDown} drillKey={drillDown} />
         <SkillCard title="Reading" zh="阅读" dimensions={fullProfile.reading} onDrill={setDrillDown} drillKey={drillDown} />
@@ -291,7 +261,6 @@ export function ProfileView({
         <SkillCard title="Writing" zh="写作" dimensions={fullProfile.writing} onDrill={setDrillDown} drillKey={drillDown} />
       </div>
 
-      {/* Error Patterns */}
       {fullProfile.errorPatterns.length > 0 && (
         <Card
           title={<T en="Mistakes that keep coming back" zh="反复出现的错误" />}
@@ -315,7 +284,6 @@ export function ProfileView({
         </Card>
       )}
 
-      {/* 14-day trend */}
       <Card title={<T en="Last 14 days · the compounding" zh="近 14 天 · 复利曲线" />} className="mb-6">
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="flex items-center justify-between gap-3 rounded-xl bg-black/[0.03] px-4 py-3">
@@ -336,7 +304,6 @@ export function ProfileView({
         <p className="mt-3 text-[12px] text-ink-3">{stats.trend.days[0]} → {stats.trend.days[13]}</p>
       </Card>
 
-      {/* Listening misses breakdown */}
       {Object.keys(stats.listeningMisses).length > 0 && (
         <Card title={<T en="Why you miss things when listening" zh="听力漏听原因" />} className="mb-6">
           <div className="flex flex-wrap gap-1.5">
@@ -349,7 +316,6 @@ export function ProfileView({
         </Card>
       )}
 
-      {/* Learning Trajectory — sidebar "Progress" anchor */}
       <div id="trajectory" className="scroll-mt-20">
       <Card title={<T en="Learning Trajectory" zh="学习轨迹" />} subtitle={<T en="30-day trends with evidence-based attribution" zh="30 天趋势与证据归因" />} className="mb-6">
         {trajectory.trends.length > 0 ? (
@@ -396,7 +362,6 @@ export function ProfileView({
       </Card>
       </div>
 
-      {/* Phone access */}
       <Card title={<T en="Phone (same WiFi)" zh="手机访问（同一 WiFi）" />} className="mb-6">
         <code className="block overflow-x-auto rounded-lg bg-black/[0.05] px-3.5 py-2.5 font-mono text-[12px] text-ink">
           npm run start -- -H 0.0.0.0
@@ -410,7 +375,6 @@ export function ProfileView({
        *  visible, never behind the numbers disclosure */}
       <MemoryInsights memory={memory} />
 
-      {/* Edit profile form */}
       <form
         action={async (fd) => {
           await updateProfileAction(fd);
@@ -439,8 +403,6 @@ export function ProfileView({
             ))}
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-6">
-            {/* V9: CEFR is configured in Settings, not here — keep the form
-             * field (the action expects it) but render it read-only */}
             <div>
               <span className="mb-1.5 block text-[12px] font-medium text-ink-2">
                 <T en="Learning level" zh="学习水平" />
@@ -489,7 +451,6 @@ export function ProfileView({
   );
 }
 
-/* ── Skill card with drill-down evidence ─────────────────────────────────── */
 
 function SkillCard({
   title,
@@ -551,7 +512,6 @@ function SkillCard({
   );
 }
 
-/* V12.1: one skill's readiness row — human state + Why? drill-down */
 function ReadinessRow({ skill }: { skill: SkillReadiness }) {
   const [open, setOpen] = useState(false);
   const stateText = readinessStateText(skill.state);

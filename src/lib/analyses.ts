@@ -1,6 +1,3 @@
-// Deep-processing content for the Language Lab and sentence drawer.
-// Bespoke notes exist for the five showcase chunks; everything else falls
-// back to templates built from the chunk's own meaning data.
 
 export interface DeepNotes {
   whyThisExpression: string;

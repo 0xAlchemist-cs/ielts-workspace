@@ -5,9 +5,6 @@ import { Flag, Pause, Play, RotateCcw, X } from "lucide-react";
 import { T } from "@/components/i18n";
 import type { AudioController } from "@/hooks/audio-controller";
 
-/* ── Apple-like audio player bar — sticky, quiet, always one tap from ──────
- * replay. Play/Pause only (no Stop); scrub to seek; mark missed segments
- * live; every segment replays with ONE click (seek + play + auto-pause). */
 
 const RATES = [0.75, 1, 1.25];
 
@@ -24,9 +21,6 @@ export function AudioPlayerBar({ c }: { c: AudioController }) {
     [],
   );
 
-  /* Coalesce seeks to one per animation frame — pointermove can fire far
-   * above display rate on high-polling mice and back-to-back currentTime
-   * writes make the scrub feel stuttery. */
   const scheduleSeek = (time: number) => {
     pendingSeekRef.current = time;
     if (rafRef.current == null) {
@@ -50,7 +44,6 @@ export function AudioPlayerBar({ c }: { c: AudioController }) {
   return (
     <div className="card-specular sticky top-[56px] z-20 rounded-card bg-surface px-4 py-3.5 sm:px-5">
       <div className="flex items-center gap-4">
-        {/* play / pause — the one big control */}
         <button
           type="button"
           onClick={c.toggle}
@@ -67,7 +60,6 @@ export function AudioPlayerBar({ c }: { c: AudioController }) {
           )}
         </button>
 
-        {/* scrub bar + time — click OR drag to seek */}
         {c.isReal ? (
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <div
@@ -80,11 +72,9 @@ export function AudioPlayerBar({ c }: { c: AudioController }) {
               draggable={false}
               className="group relative h-6 flex-1 cursor-pointer touch-none select-none"
               onDragStart={(e) => {
-                // native HTML5 drag would hijack the gesture (🚫 cursor)
                 e.preventDefault();
               }}
               onPointerDown={(e) => {
-                // stop text-selection drag so the pointer gesture owns the move
                 e.preventDefault();
                 e.currentTarget.focus({ preventScroll: true });
                 draggingRef.current = true;
@@ -122,7 +112,6 @@ export function AudioPlayerBar({ c }: { c: AudioController }) {
                 if (e.key === "ArrowRight") { e.preventDefault(); c.seek(Math.min(c.duration, c.currentTime + 5)); }
               }}
             >
-              {/* time bubble — follows the pointer while hovering / dragging */}
               {hoverRatio != null && c.duration > 0 && (
                 <span
                   className="pointer-events-none absolute -top-8 z-10 -translate-x-1/2 select-none rounded-md bg-ink px-2 py-1 text-[12px] font-medium tabular-nums text-bg shadow-sm"
@@ -152,7 +141,6 @@ export function AudioPlayerBar({ c }: { c: AudioController }) {
         )}
       </div>
 
-      {/* secondary row */}
       <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
         {c.isReal && (
           <button
@@ -192,7 +180,6 @@ export function AudioPlayerBar({ c }: { c: AudioController }) {
           </button>
         )}
 
-        {/* missed segment chips — one click = locate + play */}
         {c.segments.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
             {c.segments.map((s) => (

@@ -5,20 +5,6 @@ export type EvidenceSource =
   | "behavioral_event"
   | "self_report";
 
-export type EvidenceUse = "ability_scoring" | "readiness_state" | "engagement" | "display";
-
-export const USABLE_FOR: Record<EvidenceSource, EvidenceUse[]> = {
-  ai_band_live: ["ability_scoring", "readiness_state", "engagement", "display"],
-  ai_band_mock: ["display"],
-  deterministic_grade: ["ability_scoring", "readiness_state", "engagement", "display"],
-  behavioral_event: ["engagement", "display"],
-  self_report: ["engagement", "display"],
-};
-
-export function isUsableFor(source: EvidenceSource, use: EvidenceUse): boolean {
-  return USABLE_FOR[source].includes(use);
-}
-
 export function evidenceMean(values: readonly number[]): number | null {
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 }

@@ -6,9 +6,8 @@
  *  Usage: node scripts/build-release.mjs        (or: npm run release:build) */
 
 import { execSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DIST = join(ROOT, "dist");
@@ -98,7 +97,6 @@ const walk = (dir) => {
   return out;
 };
 const allFiles = walk(STAGE).map((p) => p.slice(STAGE.length + 1).replace(/\\/g, "/"));
-const zipContents = allFiles.join("\n");
 // precise scan: exact file names + real key patterns (not substrings in code)
 const exactExcluded = [".env.local"]; // exact filename match, .env.local.example is fine
 const patternExcluded = [/(?:^|\/)app\.db(?:$|-)/, /(?:^|\/)node_modules\//, /(?:^|\/)\.next\//, /sk-[A-Za-z0-9]{20,}/, /fc-[a-z0-9]{20,}/];
@@ -121,8 +119,6 @@ for (const p of allFiles.filter((f) => f.endsWith(".ts") || f.endsWith(".tsx") |
   } catch { /* binary */ }
 }
 const found = [...fileHits, ...patternHits, ...contentHits];
-const leaks = [".env.local\n", "app.db", "node_modules/", ".next/", "api_key", "sk-"];
-const found2 = []; // reserved
 if (found.length) {
   console.error(`\n✗ SECURITY: package contains excluded items: ${found.join(", ")}`);
   process.exit(1);

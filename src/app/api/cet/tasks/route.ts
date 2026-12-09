@@ -3,7 +3,6 @@ import { getUserIdOrNull, getActiveExam } from "@/server/current-user";
 import { loadCetTasks, submitCetAttempt } from "@/server/services/cet-engine";
 import { badRequest, readJsonBody } from "@/lib/request";
 
-/** GET /api/cet/tasks?section=reading — tasks for the ACTIVE exam only. */
 export async function GET(req: Request) {
   const userId = await getUserIdOrNull();
   if (!userId) return NextResponse.json({ error: "no user" }, { status: 401 });
@@ -22,7 +21,6 @@ export async function GET(req: Request) {
   return NextResponse.json({ exam, tasks });
 }
 
-/** POST /api/cet/tasks — submit an attempt (grading + evidence emission). */
 export async function POST(req: Request) {
   const userId = await getUserIdOrNull();
   if (!userId) return NextResponse.json({ error: "no user" }, { status: 401 });

@@ -64,7 +64,6 @@ export function ChunkBankView({
   discover: DiscoverGroup[];
   chunkRelations: RelationEdge[];
   network: Network;
-  /** V16 hardening: cold-start sessions deep-link with ?tab=discover */
   initialTab?: Tab;
 }) {
   const [tab, setTab] = useState<Tab>(initialTab);
@@ -112,7 +111,6 @@ export function ChunkBankView({
           ) : (
             <div className="stagger grid gap-3 sm:grid-cols-2">
               {myChunks.map((c) => {
-                // strength number → human state; the score stays in the backend
                 const state =
                   c.strength >= 70
                     ? { label: "Ready to use", zh: "可以用了", tone: "success" as const }
@@ -239,7 +237,6 @@ export function ChunkBankView({
         </div>
       )}
 
-      {/* My-chunk relation edges under the bank tab */}
       {tab === "bank" && chunkRelations.length > 0 && (
         <div className="mt-8">
           <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-ink-3">

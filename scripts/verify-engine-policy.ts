@@ -1,29 +1,3 @@
-/* ── Engine policy regression — pure functions, no database ─────────────────
- * The decision rules that used to live inside database-bound services are
- * pure modules under src/lib (focus-policy, error-lifecycle, multi-match,
- * body-stats). This suite pins their contracts without opening any database —
- * static imports below are of pure modules only (none imports src/db).
- *
- *  P1 rankByNeed: weakest VERIFIED dimension first, unmeasured skills last in
- *     profile order — and its first entry IS the weakest link the profile
- *     reported before the module existed (cross-checked on random profiles);
- *  P2 chooseFocus: the neediest skill leads unless it led last time — then the
- *     NEXT one in need, never a fixed rotation; an accelerating skill steps
- *     aside; the sub-skill is the chosen skill's own, never the leader's;
- *  P3 difficultyFor: verified dimensions only, mid when nothing is verified;
- *  P4 pickIeltsTask: hardest within tolerance, least recently practised among
- *     equals, the whole bank as fallback — and identical to the old bank-order
- *     rule when nothing was ever attempted (random cross-check);
- *  P5 the two defects the task pick fixes: a bank is no longer one task per
- *     skill × level forever, and a no-evidence learner is served mid, not the
- *     top band;
- *  P6 occurrenceCounter ≡ "which patterns occur in the text", overlaps
- *     included, with weights (random cross-check);
- *  P7 bodyStats ≡ the three expressions it replaced, quirks included;
- *  P8 nextErrorStreak: active → improving → stable → resolved, and a wrong
- *     answer restarts at active.
- *
- * Run: npx tsx scripts/verify-engine-policy.ts   */
 
 import {
   rankByNeed, chooseFocus, difficultyFor, pickIeltsTask,
@@ -45,7 +19,6 @@ function check(name: string, ok: boolean, detail = "") {
   console.log(`${ok ? "✓ PASS" : "✗ FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
 }
 
-/* deterministic randomness: the same suite run yields the same cases every time */
 let seed = 0x1e4627;
 const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 0x100000000;
 const int = (n: number) => Math.floor(rnd() * n);
@@ -54,7 +27,6 @@ const pick = <T>(xs: readonly T[]): T => xs[int(xs.length)]!;
 const SKILLS = ["listening", "reading", "speaking", "writing"] as const;
 const dim = () => ({
   label: `d${int(6)}`,
-  // 0 and tiny scores must be ignored like null (never verified)
   score: pick([null, 0, 0.5, 1, 2, 12, 40, 55, 70, 88, 100] as const),
 });
 const randomProfile = (): SkillProfile => ({
@@ -64,7 +36,6 @@ const randomProfile = (): SkillProfile => ({
   writing: Array.from({ length: int(5) }, dim),
 });
 
-/* ── P1 ─────────────────────────────────────────────────────────────────── */
 {
   const p: SkillProfile = {
     listening: [{ label: "detail", score: 70 }],
@@ -91,7 +62,6 @@ const randomProfile = (): SkillProfile => ({
     const s2 = rankByNeed(prof);
     if (s2[0]!.skill !== measuredMinimum(prof)) mismatch++;
     if (s2[0]!.score != null) measuredLead++;
-    // need order holds: measured ascending, ties/unmeasured keep profile order
     for (let a = 1; a < s2.length; a++) {
       const x = s2[a - 1]!;
       const y = s2[a]!;
@@ -102,7 +72,6 @@ const randomProfile = (): SkillProfile => ({
   check("P1: first entry is the profile's weakest link — 2,000 random profiles against the minimum of actual measurements", mismatch === 0, `${mismatch} mismatches, ${measuredLead} with a measured lead`);
 }
 
-/* ── P2 ─────────────────────────────────────────────────────────────────── */
 {
   const standings: SkillStanding[] = [
     { skill: "writing", score: 30, subSkill: "grammar" },
@@ -143,7 +112,6 @@ const randomProfile = (): SkillProfile => ({
   check("P2: an unmeasured focus has no score", unmeasured.score === null && unmeasured.skill === "listening");
 }
 
-/* ── P3 ─────────────────────────────────────────────────────────────────── */
 {
   const d = difficultyFor([{ label: "a", score: null }, { label: "b", score: null }]);
   check("P3: nothing verified → mid difficulty with no evidence behind it", d.level === 3 && d.avg === null);
@@ -156,7 +124,6 @@ const randomProfile = (): SkillProfile => ({
     && difficultyFor([{ label: "a", score: 50 }]).level === 2);
 }
 
-/* ── P4 · P5 ────────────────────────────────────────────────────────────── */
 {
   const bank: TaskCandidate[] = [
     { id: 1, difficulty: 2 }, { id: 2, difficulty: 3 }, { id: 3, difficulty: 3 }, { id: 4, difficulty: 4 }, { id: 5, difficulty: 5 },
@@ -179,7 +146,6 @@ const randomProfile = (): SkillProfile => ({
   check("P4: an empty bank yields no task", pickIeltsTask([], 3, 1, never) === undefined);
 
   // the rule selectAdaptiveTask used before (≤ level + 1, hardest first, bank order).
-  // It differs only when NOTHING was within reach: it then took the bank's first row.
   const oldPick = (cands: TaskCandidate[], level: number) =>
     cands.filter((t) => t.difficulty <= level + 1).sort((a, b) => b.difficulty - a.difficulty)[0] ?? cands[0];
   let mismatch = 0;
@@ -187,13 +153,12 @@ const randomProfile = (): SkillProfile => ({
   for (let i = 0; i < 2000; i++) {
     const cands: TaskCandidate[] = Array.from({ length: int(8) }, (_, k) => ({ id: k + 1, difficulty: 1 + int(5) }));
     const level = 2 + int(3);
-    if (!cands.length || !cands.some((t) => t.difficulty <= level + 1)) continue; // the documented divergence
+    if (!cands.length || !cands.some((t) => t.difficulty <= level + 1)) continue;
     comparable++;
     if (oldPick(cands, level)?.id !== pickIeltsTask(cands, level, 1, never)?.id) mismatch++;
   }
   check("P4: nothing ever attempted ≡ the previous bank-order rule — random banks with a reachable task", mismatch === 0, `${mismatch} mismatches over ${comparable} banks`);
 
-  // P5 · the two defects, as the old rule behaves on them
   const levelBank: TaskCandidate[] = [{ id: 1, difficulty: 3 }, { id: 2, difficulty: 3 }, { id: 3, difficulty: 4 }];
   const served = pickIeltsTask(levelBank, 3, 0, never);
   const afterPractising = pickIeltsTask(levelBank, 3, 0, new Map([[served!.id, 1000]]));
@@ -204,7 +169,6 @@ const randomProfile = (): SkillProfile => ({
     `new serves ${first(pickIeltsTask(levelBank, 3, 0, never))}, the old rule served ${oldPick(levelBank, 3).id}`);
 }
 
-/* ── P6 ─────────────────────────────────────────────────────────────────── */
 {
   const reference = (patterns: string[], text: string, weights?: number[]) =>
     patterns.reduce((n, p, i) => (text.includes(p) ? n + (weights?.[i] ?? 1) : n), 0);
@@ -233,7 +197,6 @@ const randomProfile = (): SkillProfile => ({
     occurrenceCounter(["Ab"])("ab") === 0 && occurrenceCounter(["Ab"])("xAb") === 1);
 }
 
-/* ── P7 ─────────────────────────────────────────────────────────────────── */
 {
   const refWords = (b: string) => b.split(/\s+/).length;
   const refSentences = (b: string) => (b.match(/[.!?]\s/g)?.length ?? b.match(/[.!?]$/g)?.length ?? 0);
@@ -260,7 +223,6 @@ const randomProfile = (): SkillProfile => ({
   check("P7: ≡ the three replaced expressions — 8,000 random texts incl. JS \\s outside ASCII", mismatch === 0, `${mismatch} mismatches over ${nonEmpty} texts`);
 }
 
-/* ── P8 ─────────────────────────────────────────────────────────────────── */
 {
   const start: ErrorStreak = { status: "active", correctedCount: 0 };
   const one = nextErrorStreak(start, 5);

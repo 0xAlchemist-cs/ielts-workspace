@@ -13,10 +13,6 @@ import {
 import type { GoalPlan, ProgressCharts } from "@/lib/goal-plan-types";
 import type { LearningStory, StoryEvent } from "@/server/services/learning-story";
 
-/* ── Progress — the target plan, the charts, then the story. Every claim is
- *    a real event, a graded sample or a threshold-enforced memory fact; a
- *    skill nobody has measured says so instead of showing a number. Links to
- *    /profile for long-term patterns; /review for what happens next. */
 
 const MODULE_ICON: Record<StoryEvent["module"], typeof BookOpen> = {
   reading: BookOpen, listening: Headphones, review: RotateCcw,
@@ -50,13 +46,11 @@ export function ProgressView({ story, plan, charts }: { story: LearningStory; pl
         </p>
       </header>
 
-      {/* ── 0 · 目标规划 + 图表 ──────────────────────────────────────────── */}
       {plan && <GoalPlanSection plan={plan} />}
       {charts.trend && <BandTrendGrid trend={charts.trend} />}
       <ActivityHeatmapChart activity={charts.activity} />
       <MemoryLadderChart memory={charts.memory} total={charts.memoryTotal} />
 
-      {/* ── 1 · 最近学习 ──────────────────────────────────────────────── */}
       <section>
         <span className="t-section">
           <T en="Recent learning" zh="最近学习" />
@@ -89,7 +83,6 @@ export function ProgressView({ story, plan, charts }: { story: LearningStory; pl
         )}
       </section>
 
-      {/* ── 2 · 正在变强 ──────────────────────────────────────────────── */}
       <section>
         <span className="t-section">
           <T en="Getting stronger" zh="正在变强" />
@@ -130,7 +123,6 @@ export function ProgressView({ story, plan, charts }: { story: LearningStory; pl
         </p>
       </section>
 
-      {/* ── 3 · 还在反复出现的问题 ────────────────────────────────────── */}
       {story.problems.length > 0 && (
         <section>
           <span className="t-section">
@@ -170,7 +162,6 @@ export function ProgressView({ story, plan, charts }: { story: LearningStory; pl
         </section>
       )}
 
-      {/* ── 4 · 接下来 ───────────────────────────────────────────────── */}
       <section>
         <span className="t-section">
           <T en="What's next" zh="接下来" />

@@ -9,10 +9,6 @@ import { T, useBilingual } from "@/components/i18n";
 import { btn } from "@/components/ui";
 import { saveWelcomeChunk } from "./actions";
 
-/* ── First-session guided loop — teach the product by doing, not by tour ────
- * Read → Notice → Recall → Use → Done. Every step writes real learning data
- * through the same production endpoints the rest of the app uses, so "your
- * practice will adapt" is literally true the moment the loop ends. */
 
 export interface WelcomeMaterial {
   passageTitle: string;
@@ -84,7 +80,6 @@ export function WelcomeFlow({ material }: { material: WelcomeMaterial }) {
 
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-[560px] flex-col justify-center px-6 py-16">
-      {/* step dots — 5 marks, no labels */}
       {step > 0 && step < 5 && (
         <div className="mb-10 flex items-center gap-1.5">
           {[1, 2, 3, 4].map((n) => (
@@ -96,7 +91,6 @@ export function WelcomeFlow({ material }: { material: WelcomeMaterial }) {
         </div>
       )}
 
-      {/* ── 0 · Welcome ─────────────────────────────────────────────────── */}
       {step === 0 && (
         <div className="enter">
           <h1 className="text-[30px] font-semibold leading-tight tracking-[-0.02em] text-ink text-pretty">
@@ -115,7 +109,6 @@ export function WelcomeFlow({ material }: { material: WelcomeMaterial }) {
         </div>
       )}
 
-      {/* ── 1 · Read ────────────────────────────────────────────────────── */}
       {step === 1 && (
         <div className="enter">
           <p className="t-caption">
@@ -137,7 +130,6 @@ export function WelcomeFlow({ material }: { material: WelcomeMaterial }) {
         </div>
       )}
 
-      {/* ── 2 · Notice ──────────────────────────────────────────────────── */}
       {step === 2 && (
         <div className="enter">
           <p className="t-caption">
@@ -179,7 +171,6 @@ export function WelcomeFlow({ material }: { material: WelcomeMaterial }) {
         </div>
       )}
 
-      {/* ── 3 · Recall ──────────────────────────────────────────────────── */}
       {step === 3 && (
         <div className="enter">
           <p className="t-caption">
@@ -259,7 +250,6 @@ export function WelcomeFlow({ material }: { material: WelcomeMaterial }) {
         </div>
       )}
 
-      {/* ── 4 · Use ─────────────────────────────────────────────────────── */}
       {step === 4 && (
         <div className="enter">
           <p className="t-caption">
@@ -299,7 +289,6 @@ export function WelcomeFlow({ material }: { material: WelcomeMaterial }) {
         </div>
       )}
 
-      {/* ── 5 · Done ────────────────────────────────────────────────────── */}
       {step === 5 && (
         <div className="enter">
           <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink text-pretty">

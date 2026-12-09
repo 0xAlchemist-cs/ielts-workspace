@@ -21,15 +21,14 @@ export type DictionaryRow = {
 
 export interface WordLookup {
   entry: DictionaryRow;
-  matchedForm: string; // surface form typed/clicked
-  viaLemma: boolean; // true when resolved through a base-form mapping
+  matchedForm: string;
+  viaLemma: boolean;
 }
 
 function clean(s: string): string {
   return s.replace(/\\n/g, "\n").trim();
 }
 
-/** ECDICT-backed lookup: direct hit → lemma map → suffix heuristics. */
 export async function lookupWord(raw: string): Promise<WordLookup | null> {
   const w = raw.toLowerCase().replace(/[^a-z'-]/g, "");
   if (!w) return null;
@@ -69,19 +68,6 @@ export function cefrFromTags(tag: string, bnc: number): string {
 
 export type FrequencyTier = "core" | "common" | "advanced" | "rare";
 
-/** How notable a word is for a B1–B2 reader: rare/advanced words get underlined. */
-export function frequencyTier(entry: DictionaryRow | null, surface: string): FrequencyTier {
-  if (!entry) {
-    // Not in the top-60k dictionary at all → almost certainly worth clicking.
-    return /^[A-Z]/.test(surface) ? "rare" : "advanced";
-  }
-  const best = Math.min(entry.bnc || 999999, entry.frq || 999999);
-  if (best <= 4000) return "core";
-  if (best <= 12000) return "common";
-  return "advanced";
-}
-
-/** Batch best-rank lookup (BNC/COCA min) for difficulty scoring. Missing → fallbackRank. */
 export function wordRanksFor(words: string[], fallbackRank = 45000): Record<string, number> {
   const stmt = sqlite.prepare(`SELECT word, bnc, frq FROM dictionary WHERE word = ?`);
   const lemmaStmt = sqlite.prepare(`SELECT base FROM word_lemmas WHERE form = ?`);
@@ -99,7 +85,6 @@ export function wordRanksFor(words: string[], fallbackRank = 45000): Record<stri
   return out;
 }
 
-/** Batch tier lookup for a whole article — one prepared statement, bound params. */
 export function wordTiersFor(words: string[]): Record<string, FrequencyTier> {
   const stmt = sqlite.prepare(
     `SELECT word, bnc, frq, collins, oxford FROM dictionary WHERE word = ?`,
@@ -133,8 +118,6 @@ function firstMeaningLines(s: string, maxLines: number): string {
   return lines.slice(0, maxLines).join("\n");
 }
 
-/** Build the four-layer word card from ECDICT + glossary overlay.
- *  English meaning first; Chinese stays behind an explicit reveal. */
 export function buildWordAnalysis(
   lookup: WordLookup,
   sentenceContext?: string,

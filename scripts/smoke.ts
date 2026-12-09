@@ -39,32 +39,24 @@ let restoreExamFn: (() => Promise<void>) | null = null;
 
 async function main() {
   restoreExamFn = await pinActiveExam("ielts");
-  // ── setup temp user ──────────────────────────────────────────────────────
   const [u] = await db.insert(users).values({ name: "__smoke__" }).returning();
   const userId = u.id;
   await db.insert(learningProfiles).values({ userId, cefr: "B2", immersionLevel: 1 });
 
   try {
-    // ① mission generation
     const mission = await generateTodayMission(userId);
     check("mission generated with 7 steps", !!mission.plan.reading && !!mission.plan.transfer);
-    // Content rotates by day-of-month; some contents carry only 1 attached
-    // corpus chunk. The pipeline is proven as long as the notice step is
-    // non-empty — count varies with the daily rotation.
     check("notice step has corpus chunks", mission.plan.notice.chunkIds.length >= 1, `got ${mission.plan.notice.chunkIds.length}`);
 
-    // ② chunk detection
     const detected = detectChunksInSentence("I was going to go camping, but I ended up staying home.");
     check("chunk detection finds 'I was going to' + 'end up doing'",
       detected.includes("I was going to") && detected.includes("end up doing"), JSON.stringify(detected));
 
-    // ③ dictionary (ECDICT)
     const look = await lookupWord("persuade");
     check("ECDICT lookup 'persuade'", !!look && look.entry.translationZh.includes("说"), JSON.stringify(look?.entry.translationZh?.slice(0, 20)));
     const lemmaLook = await lookupWord("convinced");
     check("lemma fallback 'convinced' → convince", !!lemmaLook && (lemmaLook.viaLemma || lemmaLook.entry.word === "convinced"));
 
-    // ④ save corpus chunk → retrieval item
     const corpusChunkId = mission.plan.notice.chunkIds[0];
     const saved = await saveCorpusChunk(userId, corpusChunkId);
     check("corpus chunk copied to user bank", !!saved && saved.userId === userId);
@@ -72,7 +64,6 @@ async function main() {
       .where(eq(retrievalItems.userId, userId)).limit(1);
     check("retrieval item auto-registered", !!item);
 
-    // ⑤ local grader
     const g1 = gradeRetrieval({ itemType: "chunk", chunkText: "end up doing", examples: ["I ended up staying home."] },
       "I was going to go out but I ended up staying at home");
     check("grader: production correct → quality 5", g1.quality === 5);
@@ -81,7 +72,6 @@ async function main() {
     const g3 = gradeRetrieval({ itemType: "vocab", headword: "persuade" }, "persuade");
     check("grader: vocab exact → 5", g3.quality === 5);
 
-    // ⑥ review queue + submit (production correct)
     const queue = await generateReviewQueue(userId, 10);
     check("review queue has the saved chunk", queue.some((q) => q.itemType === "chunk"));
     const chunkQ = queue.find((q) => q.itemType === "chunk")!;
@@ -90,22 +80,17 @@ async function main() {
     check("SM-2 interval advanced to ≥1 day", (r1?.intervalDays ?? 0) >= 1);
     check("strength grew above 0", (r1?.strength ?? 0) > 0);
 
-    // ⑦ fail once → interval resets
     const r2 = await submitRetentionReview(userId, chunkQ.retrievalItemId, "production", "no idea");
     check("failed review resets interval to 1", r2?.intervalDays === 1 && r2.quality === 0);
 
-    // ⑧ progress funnel
     await recordEvent(userId, "exposure", 2);
     await recordEvent(userId, "used", 1);
     const funnel = await getTodayFunnel(userId);
     check("funnel counters recorded", funnel.exposure === 2 && funnel.used === 1 && funnel.retrieved >= 1, JSON.stringify(funnel));
 
-    // ⑨ vocabulary save + passive status
     const v = await saveVocabulary(userId, "garment", "The industry produces over 100 billion garments a year.");
     check("vocab saved passive with ECDICT meaning", !!v && v.status === "passive" && v.meaningEn.length > 3);
 
-    // ⑩ mock AI provider templates — must stay deterministic even when a live
-    // provider is configured in Settings, so test mockProvider directly.
     const prov = mockProvider;
     const word = await prov.word({ word: "convince", sentenceContext: "She convinced me that the plan would work." });
     check("mock word (glossary)", word.meaningZh.includes("信服"));
@@ -131,14 +116,12 @@ async function main() {
     check("profile weakest link is measured or unknown", profile.weakestLink === null || profile.weakestLink.subSkill.length > 0, JSON.stringify(profile.weakestLink));
     check("multiple acts on the same day count as one study day", dayCount === 1);
 
-    // ⑫ mission step marking
     await markStepDone(userId, "reading");
     const [m2] = await db.select().from(dailyMissions).where(eq(dailyMissions.userId, userId)).limit(1);
     check("mission step marked done", (m2.plan as MissionPlan).reading.status === "done");
 
     console.log(`\n${pass} passed, ${fail} failed`);
   } finally {
-    // ── cleanup all smoke rows ──────────────────────────────────────────────
     const chunkIds = (await db.select({ id: chunksT.id }).from(chunksT).where(eq(chunksT.userId, userId))).map((r) => r.id);
     await db.delete(reviewHistory).where(eq(reviewHistory.userId, userId));
     await db.delete(retrievalItems).where(eq(retrievalItems.userId, userId));

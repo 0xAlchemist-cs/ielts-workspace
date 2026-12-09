@@ -8,12 +8,6 @@ import { T } from "@/components/i18n";
 import { btn } from "@/components/ui";
 import type { SessionActivity } from "@/server/services/session-plan";
 
-/* ── Session Shell — one activity at a time, transitions, never a checklist ─
- * The learner sees: the current activity → do it in its existing module →
- * come back → [Continue] → next. Completion = existing mission step.
- * V16 hardening: position/total come from the shared session plan (stable
- * denominator — finishing a step no longer shrinks the total), and when the
- * cold-start gate is active the finish button waits for a real saved item. */
 
 const TYPE_ICON: Record<string, typeof BookOpen> = {
   reading: BookOpen, listening: Headphones, notice: Sparkles,
@@ -42,26 +36,21 @@ export function SessionView({
   elapsedMinutes: number;
   totalMinutes: number;
   blocked: boolean;
-  missionId: number;
   onComplete: (step: string) => Promise<void>;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [phase, setPhase] = useState<"activity" | "transition" | "complete">(activities.length === 0 ? "complete" : "activity");
-  // keep the finished list for the complete screen — after the final refresh the
-  // pending list is empty, but the learner should still see what they did
   const [finishedList, setFinishedList] = useState<SessionActivity[]>([]);
 
   const current = activities[0];
   const next = activities[1];
 
-  // ── Activity screen ─────────────────────────────────────────────────────
   if (phase === "activity" && current) {
-    const Icon = TYPE_ICON[current.type] ?? BookOpen;
+    const Icon = TYPE_ICON[current.key] ?? BookOpen;
     return (
       <div className="mx-auto flex min-h-[70vh] w-full max-w-xl flex-col justify-center">
         <div className="enter">
-          {/* progress — quiet, just direction (stable total from the plan) */}
           <div className="mb-6 flex items-center justify-between text-[12px] text-ink-3">
             <span>
               <T en={`${Math.min(position, totalCount)} of ${totalCount}`} zh={`第 ${Math.min(position, totalCount)} / ${totalCount} 项`} />
@@ -75,7 +64,7 @@ export function SessionView({
             <Icon size={22} strokeWidth={1.7} className="text-accent-text" />
           </div>
           <p className="mt-5 text-[12px] font-medium uppercase tracking-[0.07em] text-ink-3">
-            <T en={TYPE_LABEL[current.type]?.en ?? current.type} zh={TYPE_LABEL[current.type]?.zh ?? ""} />
+            <T en={TYPE_LABEL[current.key]?.en ?? current.key} zh={TYPE_LABEL[current.key]?.zh ?? ""} />
           </p>
           <h2 className="mt-2 text-[24px] font-semibold leading-snug tracking-[-0.02em] text-ink text-pretty">
             <T en={current.title.en} zh={current.title.zh} />
@@ -84,7 +73,6 @@ export function SessionView({
             <T en={current.desc.en} zh={current.desc.zh} />
           </p>
 
-          {/* V13.2: why this piece, at this level — one quiet meta line */}
           {(current.strength?.en || current.why) && (
             <p className="mt-3 text-[13px] leading-relaxed text-ink-3">
               {current.strength?.en && (
@@ -97,7 +85,6 @@ export function SessionView({
             </p>
           )}
 
-          {/* primary: go do the activity in its module */}
           <a
             href={current.href}
             className={`${btn.primary} mt-8`}
@@ -107,8 +94,6 @@ export function SessionView({
           </a>
 
           <div className="mt-6 flex items-center gap-4">
-            {/* come back after doing it — gated at cold start until the action
-                is real (a saved item exists), never fabricated evidence */}
             <button
               type="button"
               disabled={pending || blocked}
@@ -141,7 +126,6 @@ export function SessionView({
     );
   }
 
-  // ── Transition screen ───────────────────────────────────────────────────
   if (phase === "transition" && current) {
     return (
       <div className="mx-auto flex min-h-[70vh] w-full max-w-xl flex-col justify-center">
@@ -198,7 +182,6 @@ export function SessionView({
     );
   }
 
-  // ── Complete screen ─────────────────────────────────────────────────────
   return (
     <div className="mx-auto flex min-h-[70vh] w-full max-w-xl flex-col justify-center">
       <div className="enter">
@@ -206,7 +189,7 @@ export function SessionView({
           <T en="Today's learning complete." zh="今天的学习完成了。" />
         </h1>
         <div className="mt-5 space-y-1.5">
-          {(finishedList.length ? finishedList : activities).map((a, i) => (
+          {(finishedList.length ? finishedList : activities).map((a) => (
             <p key={a.key} className="flex items-center gap-2 text-[13.5px] text-ink-2">
               <Check size={13} strokeWidth={2.4} className="shrink-0 text-accent-text" />
               <T en={a.title.en} zh={a.title.zh} />

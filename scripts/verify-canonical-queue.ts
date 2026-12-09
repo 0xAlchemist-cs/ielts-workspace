@@ -110,26 +110,18 @@ async function main() {
     return it.id;
   };
 
-  /* ── Seed 38 items. INSERTION ORDER MATTERS for the red run: the old
-   * due-items query has no orderBy, so its limit(20) takes the first 20
-   * rows by rowid — orphans + low-priority filler first, so the urgent
-   * batch (inserted later) is invisible to the old second path. */
-  // 2 orphans (retrieval item whose source chunk row does not exist)
   const orphanIds = [
     await mkChunkItem({ itemId: 900001, dueOffsetDays: -3, fails: 2 }),
     await mkChunkItem({ itemId: 900002, dueOffsetDays: -2, fails: 1 }),
   ];
-  // 18 low-priority filler: overdue 1d, clean record, high retention score
   const lowIds: number[] = [];
   for (let i = 0; i < 18; i++) {
     lowIds.push(await mkChunkItem({ dueOffsetDays: -1, successes: 3, retention: 80, state: "retention" }));
   }
-  // 6 urgent items: overdue 5d, 100% fail rate, zero retention (inserted LAST)
   const urgentIds: number[] = [];
   for (let i = 0; i < 6; i++) {
     urgentIds.push(await mkChunkItem({ dueOffsetDays: -5, fails: 4, retention: 0, state: "usage" }));
   }
-  // 2 error-revenge items with real source rows
   const errIds: number[] = [];
   for (const w of ["interested on", "discuss about"]) {
     const [e] = await db.insert(errors).values({
@@ -148,7 +140,6 @@ async function main() {
     }).returning({ id: retrievalItems.id });
     errIds.push(it.id);
   }
-  // 2 almost-due (within 24h), 2 pure retention-check (SM-2 not due), 4 not due
   const almostIds = [
     await mkChunkItem({ dueOffsetDays: 0.5, successes: 1 }),
     await mkChunkItem({ dueOffsetDays: 0.8, successes: 1 }),
@@ -161,7 +152,6 @@ async function main() {
     await mkChunkItem({ dueOffsetDays: 5 + i, successes: 1, state: "exposure" });
   }
 
-  /* ── C1 · canonical queue quality (protective: holds before AND after) ── */
   const queue = await generateReviewQueue(uid, 40);
   const qIds = queue.map((q) => q.retrievalItemId);
   check("C1: canonical queue has no duplicate ids", new Set(qIds).size === qIds.length, `${qIds.length} entries`);
@@ -182,7 +172,6 @@ async function main() {
     first6.size === 6 && urgentIds.every((id) => first6.has(id)),
     `top6=${[...first6].join(",")}`);
 
-  /* ── C2 · mission review batch = canonical prefix (THE fix) ── */
   const mission = await generateTodayMission(uid);
   const plan = mission.plan as { lite: boolean; retrieval: { itemIds: number[] } };
   const missionIds = plan.retrieval.itemIds;
@@ -201,7 +190,6 @@ async function main() {
     new Set(missionIds.slice(0, 6)).size === 6 && urgentIds.every((id) => missionIds.slice(0, 6).includes(id)),
     `first6=${missionIds.slice(0, 6).join(",")}`);
 
-  /* ── C3 · lite mission: same source, capped at the lite limit ── */
   const [u2] = await db.insert(users).values({ name: "__canonical_lite__" }).returning({ id: users.id });
   await db.insert(learningProfiles).values({ userId: u2.id, dailyMinutes: 45 });
   for (let i = 0; i < 10; i++) {
@@ -227,7 +215,6 @@ async function main() {
     litePlan.retrieval.itemIds.every((id, i) => id === liteCanonical[i]?.retrievalItemId),
     `lite=[${litePlan.retrieval.itemIds.join(",")}] canon=[${liteCanonical.slice(0, 6).map((q) => q.retrievalItemId).join(",")}]`);
 
-  /* ── C4 · decision id lists are canonical-derived (no second path) ── */
   const decision = await computeMissionDecision(uid);
   const canonIds = new Set(canonical.map((q) => q.retrievalItemId));
   check("C4: decision.retrievalItemIds all come from the canonical queue",
@@ -242,7 +229,6 @@ async function main() {
     decision.targetChunkIds.every((id) => decisionChunks.some((c) => c.id === id)),
     `targets=${decision.targetChunkIds.join(",")}`);
 
-  /* ── C5 · one mission per day: regeneration is idempotent ── */
   const again = await generateTodayMission(uid);
   check("C5: regenerating today's mission does not duplicate it",
     again.id === mission.id, `${mission.id} vs ${again.id}`);

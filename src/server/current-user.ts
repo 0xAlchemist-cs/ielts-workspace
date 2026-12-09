@@ -13,7 +13,6 @@ export interface CurrentUser {
   profile: LearningProfile;
 }
 
-/** The active exam goal — a single app-level setting, defaulting to IELTS. */
 export async function getActiveExam(): Promise<ExamProfile> {
   const [row] = await db
     .select({ value: appConfig.value })
@@ -30,10 +29,6 @@ export async function setActiveExam(exam: ExamProfile): Promise<void> {
     .onConflictDoUpdate({ target: appConfig.key, set: { value: exam, updatedAt: Date.now() } });
 }
 
-/** One learning-memory namespace per exam goal: the user row whose
- * exam_profile matches the active exam. Every per-user engine (retrieval,
- * errors, missions, progress) keys on userId, so switching the exam switches
- * learning memory completely — with zero engine changes. */
 export async function getCurrentUser(): Promise<CurrentUser | null> {
   const exam = await getActiveExam();
   const rows = await db
@@ -48,14 +43,12 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
   return { user: rows[0].user, profile: rows[0].profile };
 }
 
-/** For pages: bounce to the guided first session when no user/profile exists yet. */
 export async function requireUser(): Promise<CurrentUser> {
   const cu = await getCurrentUser();
   if (!cu) redirect("/welcome");
   return cu;
 }
 
-/** For route handlers: caller decides how to respond. */
 export async function getUserIdOrNull(): Promise<number | null> {
   const cu = await getCurrentUser();
   return cu?.user.id ?? null;

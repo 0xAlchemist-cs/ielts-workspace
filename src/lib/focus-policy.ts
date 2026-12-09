@@ -3,10 +3,8 @@ import { shiftDays } from "./goal-plan-math";
 
 export type MeasuredSkill = "listening" | "reading" | "speaking" | "writing";
 
-/** The part of a profile dimension the policy reads (DimensionScore fits). */
 export interface PolicyDimension {
   label: string;
-  /** null = practiced at most, never verified */
   score: number | null;
 }
 
@@ -14,7 +12,6 @@ export type SkillProfile = Record<MeasuredSkill, readonly PolicyDimension[]>;
 
 export interface SkillStanding {
   skill: MeasuredSkill;
-  /** the lowest VERIFIED dimension in this skill; null = nothing verified yet */
   score: number | null;
   subSkill: string;
 }
@@ -34,11 +31,8 @@ export function rankByNeed<D extends PolicyDimension>(profile: Record<MeasuredSk
 export interface FocusInput {
   standings: readonly SkillStanding[];
   preferredSkill?: MeasuredSkill;
-  /** the previous session's lead skill (lower-case) and date, if any */
   last: { skill: string; date: string } | null;
-  /** lower-case skill names flat for a fortnight */
   plateau: ReadonlySet<string>;
-  /** lower-case skill names that gained ≥ 8 in a fortnight */
   accelerating: ReadonlySet<string>;
 }
 
@@ -47,19 +41,9 @@ export interface FocusDecision {
   subSkill: string;
   score: number | null;
   plateaued: boolean;
-  /** why this skill and not the one most in need */
   note?: string;
 }
 
-/** Which skill leads this session. The whole focus policy in one function:
- *   1. the skill most in need leads;
- *   2. unless it led the previous session too — then the NEXT skill in need
- *      order, never a fixed rotation, so no area is drilled two sessions
- *      running while another measured area waits;
- *   3. a skill accelerating hard steps aside while another is not;
- *   4. whichever is chosen, its OWN weakest dimension is the sub-skill — the
- *      old code rotated the skill but kept the previous skill's sub-skill, and
- *      announced an acceleration shift it never made. */
 export function chooseFocus(input: FocusInput): FocusDecision {
   const [lead, ...rest] = input.standings;
   if (!lead) throw new Error("chooseFocus: no standings");
@@ -90,10 +74,6 @@ export function chooseFocus(input: FocusInput): FocusDecision {
   };
 }
 
-/** Task difficulty 2–4 from a skill's VERIFIED dimensions only (unverified
- *  ones neither inflate nor deflate the average); 3 — mid — when nothing is
- *  verified yet. `avg` is the evidence behind the level, null when there is
- *  none, so the caller never has to recompute it for its explanation. */
 export function difficultyFor(dims: readonly PolicyDimension[]): { level: 2 | 3 | 4; avg: number | null } {
   const scores = dims.map((d) => d.score).filter((s): s is number => typeof s === "number");
   if (!scores.length) return { level: 3, avg: null };
@@ -106,20 +86,6 @@ export interface TaskCandidate {
   difficulty: number;
 }
 
-/** The task to serve out of a bank: the hardest within `tolerance` levels of
- *  the learner's level (the whole skill when nothing qualifies) and, among
- *  those, the one practised longest ago — never attempted counts as oldest,
- *  equal recency keeps bank order.
- *
- *  Breaking ties by bank order alone (as the old code did) serves the same
- *  single task for a skill × level forever and leaves the rest of the bank
- *  unreachable. And the old "+1 headroom, hardest first" rule ignored
- *  whether there was any evidence: a brand-new learner was told "mid
- *  difficulty" and served the hardest band. Callers pass tolerance 0 when
- *  the level is a guess. When nothing is within reach at all, the task
- *  CLOSEST to the level is served, and an equally far easier task wins over a
- *  harder one — never harder than needed (the old code took the bank's first
- *  row). */
 export function pickIeltsTask(
   candidates: readonly TaskCandidate[],
   target: number,
@@ -128,9 +94,8 @@ export function pickIeltsTask(
 ): TaskCandidate | undefined {
   const withinReach = candidates.filter((t) => Math.abs(t.difficulty - target) <= tolerance);
   const pool = withinReach.length ? withinReach : candidates;
-  // within reach the hardest task ranks first; otherwise the nearest one
   const rank = (t: TaskCandidate) => (withinReach.length ? t.difficulty : -Math.abs(t.difficulty - target));
-  const lastAt = (t: TaskCandidate) => lastAttemptAt.get(t.id) ?? -1; // never attempted = oldest
+  const lastAt = (t: TaskCandidate) => lastAttemptAt.get(t.id) ?? -1;
   let best: TaskCandidate | undefined;
   for (const t of pool) {
     if (!best) {

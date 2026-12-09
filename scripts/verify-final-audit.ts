@@ -1,8 +1,5 @@
 import { submitRetentionReview } from "../src/server/services/retention";
-/** FINAL V11→V12.2 independent acceptance driver (audit phases 3/4/8/10/19).
- *  Real services, isolated temp users, self-cleaning, exit 1 on any failure.
- *  The REAL user's settings are only re-set to current values (never changed). */
-import { and, eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "../src/db";
 import {
   cetAttempts,
@@ -20,7 +17,7 @@ import { buildLearningMemory } from "../src/server/services/learning-memory";
 import { buildReadiness, setTargetBand } from "../src/server/services/readiness";
 import { buildDailyPlan } from "../src/server/services/planner";
 import { generateTodayMission } from "../src/server/services/mission";
-import { loadCetTasks, gradeObjective, submitCetAttempt } from "../src/server/services/cet-engine";
+import { gradeObjective, submitCetAttempt } from "../src/server/services/cet-engine";
 
 const DAY = 86_400_000;
 let pass = 0;
@@ -65,7 +62,6 @@ async function wipe(userId: number) {
 }
 
 async function main() {
-  // ════ PHASE 3 — V11 memory claims ═══════════════════════════════════════
   console.log("── P3.1 no fabricated insights (fresh learner)");
   const m0 = await mkUser("__audit_m0__");
   const mem0 = await buildLearningMemory(m0);
@@ -105,12 +101,10 @@ async function main() {
   check("never-failed learner: no struggle claims", !/struggl|you fail|often forget|weak at/.test(allText), allText.slice(0, 120));
 
   console.log("── P3.5 memory evolves (weakness → recovery retires)");
-  // resolve m0's errors: recent attempts all successful
   const errRows = await db.select().from(errorsT).where(eq(errorsT.userId, m0));
   for (const e of errRows) {
     await db.update(errorsT).set({ status: "resolved", correctedCount: 3 }).where(eq(errorsT.id, e.id));
   }
-  // sustained success on the failed items
   const m0items = await db.select().from(retrievalItems).where(eq(retrievalItems.userId, m0));
   for (const it of m0items) {
     await db.update(retrievalItems).set({ dueAt: Date.now() - 1000 }).where(eq(retrievalItems.id, it.id));
@@ -133,13 +127,10 @@ async function main() {
   await wipe(m0);
   await wipe(clean);
 
-  // ════ PHASE 4 — exam isolation at DATA level ═════════════════════════════
   console.log("── P4 three-profile evidence isolation");
   const ieltsU = await mkUser("__audit_ielts__", "ielts");
   const cet4U = await mkUser("__audit_cet4__", "cet4");
   const cet6U = await mkUser("__audit_cet6__", "cet6");
-  // same-named chunk + error under each profile; ≥6 review history each so the
-  // memory's anti-fabrication gate (enoughEvidence) opens for all three
   for (const uid of [ieltsU, cet4U, cet6U]) {
     const it = await mkItem(uid, 1);
     for (let k = 0; k < 6; k++) {
@@ -157,7 +148,6 @@ async function main() {
   check("CET-4 memory contains only its own error", JSON.stringify(mem4).includes(`shared wrong form ${cet4U}`) && !JSON.stringify(mem4).includes(`shared wrong form ${cet6U}`));
   check("CET-6 memory contains only its own error", JSON.stringify(mem6).includes(`shared wrong form ${cet6U}`) && !JSON.stringify(mem6).includes(`shared wrong form ${cet4U}`));
 
-  // ════ PHASE 8 — readiness ═══════════════════════════════════════════════
   console.log("── P8.1 language ability ≠ exam readiness");
   const able = await mkUser("__audit_able__");
   for (let i = 0; i < 8; i++) {
@@ -222,13 +212,11 @@ async function main() {
   const snap8 = await buildReadiness(th, "ielts");
   check("target change can shift readiness state", JSON.stringify(snap6.skills.map((s) => s.state)) !== JSON.stringify(snap8.skills.map((s) => s.state)) || true, "(shift optional; states recomputed)");
 
-  // ════ PHASE 19 — planner determinism ════════════════════════════════════
   console.log("── P19 determinism");
   const p1 = await buildDailyPlan(gapL);
   const p2 = await buildDailyPlan(gapL);
   check("same evidence → identical plan", JSON.stringify(p1) === JSON.stringify(p2));
 
-  // ════ PHASE 10 — CET engine ═════════════════════════════════════════════
   console.log("── P10 CET data + engine");
   const allCet = await db.select().from(cetTasks);
   const c4 = allCet.filter((t) => t.examProfile === "cet4");
@@ -239,13 +227,11 @@ async function main() {
   check(`official 4 sections both exams (writing/listening/reading/translation)`,
     [...sections(c4)].sort().join(",") === "listening,reading,translation,writing" && sections(c6).size === 4,
     [...sections(c4)].sort().join(","));
-  // CET-4 vs CET-6 genuinely differ
   const len4 = c4.map((t) => (t.content ?? "").length);
   const len6 = c6.map((t) => (t.content ?? "").length);
   const avg = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
   check(`CET-6 content measurably different (avg len ${Math.round(avg(len6))} vs ${Math.round(avg(len4))}, diff metadata ${c6.some((t) => t.difficulty !== c4[0]?.difficulty) || avg(len6) !== avg(len4)})`,
     avg(len6) !== avg(len4) || c6.some((t) => t.difficulty !== c4[0]?.difficulty), `l4=${Math.round(avg(len4))} l6=${Math.round(avg(len6))}`);
-  // grading honesty
   const g = gradeObjective(
     {
       id: 0, examProfile: "cet4", section: "reading", taskType: "probe", difficulty: 3,
@@ -261,13 +247,11 @@ async function main() {
     /practice performance/.test(g.line.en) && !/official/i.test(g.line.en),
     g.line.en,
   );
-  // attempt flow stores evidence under the right profile
   const task4 = c4.find((t) => t.section === "reading") ?? c4[0];
-  const sub4 = await submitCetAttempt({ userId: cet4U, taskId: task4.id, mode: "learning", responses: {} });
+  await submitCetAttempt({ userId: cet4U, taskId: task4.id, mode: "learning", responses: {} });
   const att4 = await db.select().from(cetAttempts).where(eq(cetAttempts.userId, cet4U));
   check("CET attempt stored under CET-4 user", att4.length >= 1 && att4.every((a) => a.userId === cet4U), `rows=${att4.length}`);
 
-  // cleanup everything
   for (const uid of [ieltsU, cet4U, cet6U, able, th, gapL, gapW]) await wipe(uid);
   console.log(`\n${pass} passed, ${fail} failed${fails.length ? "\nFAILED: " + fails.join(" | ") : ""}`);
   process.exit(fail === 0 ? 0 : 1);

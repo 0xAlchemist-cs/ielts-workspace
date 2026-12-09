@@ -1,25 +1,3 @@
-/* ── Step-13 FINAL ACCEPTANCE: the real learning loop, end to end ────────────
- * Independent acceptance pass over the 12-step chain (bd341ad…e45b327).
- * Tests and timing only — no refactoring here.
- *
- * Matrix (fresh isolated DB; mock-AI fallback stands in for the live AI —
- * exactly the FallbackProvider path steps 01/06 hardened):
- *  E1  material import incl. same-prefix/different-ending pair  (step 05)
- *  E2  reading exposure recorded                                 (baseline)
- *  E3  chunk extraction into the personal bank                   (baseline)
- *  E4  retrieval ladder recognition → … → transfer with served-mode
- *      credentials and an honest event ledger                    (steps 02/03)
- *  E5  error revenge: banked mistake requeued after failure      (baseline)
- *  E6  writing AI: mock fallback vs real band across the evidence
- *      policy                                                    (steps 01/06/07)
- *  E7  snapshot + verified metrics under mixed real/mock data     (steps 01/07)
- *  E8  today's mission + lite/full round-trip keeps progress     (step 04)
- *  E9  next-day and cross-week scheduling (time-travel on dueAt) (steps 02/03)
- *  E10 boundary: 1000+ personal chunks, forged submissions       (steps 02/03)
- *  E11 counters consistency after the whole loop                 (step 08)
- *  P*  timing records — recorded, never optimized here
- *
- * Run: npx tsx scripts/verify-final-acceptance.ts   */
 
 import fs from "node:fs";
 import path from "node:path";
@@ -104,7 +82,6 @@ async function main() {
   await db.insert(learningProfiles).values({ userId: uid, dailyMinutes: 45 });
   await db.insert(appConfig).values({ key: "activeExam", value: "ielts" });
 
-  /* ── E1 · material import (incl. the step-05 prefix pair) ── */
   const prefix = ("Urban planning history reveals persistent tensions worldwide. ".repeat(70)).slice(0, 2600);
   const a1 = await importContentAction({ text: prefix + " Green space must win.", title: "Prefix A" });
   const a2 = await importContentAction({ text: prefix + " Transit must win.", title: "Prefix B" });
@@ -118,14 +95,12 @@ async function main() {
   check("E1: file import creates ready content", f1.ok === true && f1.status === "ready", `${f1.status} ${f1.error ?? ""}`);
   void contents;
 
-  /* ── E2 · reading exposure ── */
   await markContentUsed(uid, a1.id!);
   await markContentUsed(uid, a2.id!);
   const exposures = await db.select().from(contentHistory).where(eq(contentHistory.userId, uid));
   check("E2: content exposure recorded for both opened materials",
     exposures.length === 2 && new Set(exposures.map((e) => e.contentId)).size === 2);
 
-  /* ── E3 · chunk extraction ── */
   const ladderChunk = await saveCustomChunk(uid, { text: "as a result", meaningEn: "consequently", meaningZh: "结果" });
   await ensureRetrievalItem(uid, "chunk", ladderChunk.id);
   const [ladderItem] = await db.select().from(retrievalItems)
@@ -134,11 +109,6 @@ async function main() {
     ladderChunk.id > 0 && ladderItem != null && ladderItem.learningState?.state === "exposure",
     `state=${ladderItem?.learningState?.state}`);
 
-  /* ── E4 · retrieval ladder with served credentials + honest ledger ──
-   * Chunk rotation (antiPatternMode) serves production at slot 0, cloze at
-   * 1, context_transfer at 2; advancement follows the SERVED format
-   * (step-02): production success → usage, transfer serve success →
-   * transfer. The ladder is climbed via what was actually completed. */
   const post = (body: unknown) =>
     answerPost(new Request("http://localhost/api/review/answer", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -184,7 +154,6 @@ async function main() {
   check("E4: review rounds fabricate NO production-use events (honest ledger)",
     useEvents.filter((e) => ["speaking_use", "ielts_use"].includes(e.type)).length === 0);
 
-  /* ── E5 · error revenge ── */
   const err = await addError(uid, { category: "preposition", wrongForm: "capable to", correctForm: "capable of", sourceModule: "review", source: "manual" });
   const [errItem] = await db.select().from(retrievalItems)
     .where(and(eq(retrievalItems.userId, uid), eq(retrievalItems.itemType, "error"), eq(retrievalItems.itemId, err.id)));
@@ -197,11 +166,6 @@ async function main() {
   check("E5: failed error item rescheduled (interval reset)", errResponse.status === 200 && errAfter.failCount >= 1 && errAfter.intervalDays <= 1.01,
     `fails=${errAfter.failCount} interval=${errAfter.intervalDays}`);
 
-  /* ── E6 · writing AI: mock fallback vs real band ──
-   * The route-level persistence of the isMock stamp is locked by the
-   * verify-mock-bypass and verify-evidence-policy gates (in verify:all);
-   * revalidatePath needs the real server runtime, so this harness pins the
-   * same shapes at the service layer. */
   const { mockProvider } = await import("../src/lib/ai/providers/mock");
   const mockFb = await mockProvider.writing({
     prompt: "Some task", text: "My essay uses as a result correctly. ".repeat(20), targetChunks: [],
@@ -226,7 +190,6 @@ async function main() {
   check("E6: readiness counts the real band row, mock contributes none",
     (readiness.skills.find((s) => s.skill === "speaking")?.devExplanation.evidence ?? []).join(" ").includes("1"));
 
-  /* ── E7 · snapshot + verified metrics under mixed evidence ── */
   const decision = await computeMissionDecision(uid);
   const snap = await timed("takeDailySnapshot", () => takeDailySnapshot(uid));
   check("E7: one live grade does not invent an overall IELTS band", snap.estimatedIelts === null);
@@ -235,10 +198,6 @@ async function main() {
   check("E7: decision is explainable (headline + factors)",
     (decision.rationale.headline ?? "").length > 0 && decision.factors.length === 6);
 
-  /* ── E8 · today's mission + lite round-trip ──
-   * (service-layer calls: the action wrappers add revalidatePath, which
-   * needs the real Next runtime — their no-op/permission contracts are
-   * locked by verify-actions-contract) */
   const { markStepDone, toggleTodayLite } = await import("../src/server/services/mission");
   const mission = await generateTodayMission(uid);
   await markStepDone(uid, "retrieval");
@@ -250,7 +209,6 @@ async function main() {
     m8?.id === mission.id && p8.retrieval?.status === "done",
     `id ${mission.id}→${m8?.id} retrieval=${p8.retrieval?.status}`);
 
-  /* ── E9 · next-day / cross-week scheduling (time travel) ── */
   await db.update(retrievalItems).set({ dueAt: Date.now() + 3 * DAY }).where(eq(retrievalItems.id, ladderItem.id));
   const futureQ = await generateReviewQueue(uid, 20);
   check("E9: item not yet due stays out of today's queue",
@@ -266,7 +224,6 @@ async function main() {
   check("E9: cross-week retention check due → served as retention_check",
     rserved?.mode === "retention_check", `mode=${rserved?.mode}`);
 
-  /* ── E10 · boundary: 1000 chunks, forged submissions ── */
   const t0 = Date.now();
   db.transaction((tx) => {
     for (let i = 0; i < 1000; i++) {
@@ -294,14 +251,12 @@ async function main() {
   const forged = await post({ retrievalItemId: ladderItem.id, mode: "context_transfer", response: "anything" });
   check("E10: uncredentialed privileged submission rejected (409)", forged.status === 409, `status=${forged.status}`);
 
-  /* ── E11 · counters consistency ── */
   const funnel = await getTodayFunnel(uid);
   const graded = await db.select().from(reviewHistory).where(eq(reviewHistory.userId, uid));
   check("E11: funnel 'retrieved' count matches graded successes in history",
     funnel.retrieved === graded.filter((r) => r.quality >= 3).length,
     `funnel=${funnel.retrieved} history=${graded.filter((r) => r.quality >= 3).length}`);
 
-  /* ── integrity of the acceptance DB + a snapshot restore drill ── */
   const iso = new Database(ISO_DB);
   const integ = iso.pragma("integrity_check") as Array<{ integrity_check: string }>;
   const snapPath = ISO_DB + ".acceptance-snapshot";

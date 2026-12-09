@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { T } from "@/components/i18n";
 
-/** One-time nudge when running on Mock AI — the depth promise needs a real key. */
 export function AiNudge({ aiLive }: { aiLive: boolean }) {
   const [hidden, setHidden] = useState(true);
 

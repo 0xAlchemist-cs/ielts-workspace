@@ -5,7 +5,6 @@
  * user-imported material can be added later with its own source label.
  * Run: npm run db:cetfixtures
  */
-import { eq } from "drizzle-orm";
 import { db } from "../src/db";
 import { cetTasks } from "../src/db/schema";
 
@@ -21,7 +20,6 @@ const FIXTURES: {
   referenceAnswer: string | null;
   durationMinutes: number;
 }[] = [
-  // ── CET-4 reading: careful reading (仔细阅读) ─────────────────────────────
   {
     examProfile: "cet4", section: "reading", taskType: "careful",
     prompt: "Read the passage and answer the questions.",
@@ -33,7 +31,6 @@ const FIXTURES: {
     ],
     referenceAnswer: null, durationMinutes: 10,
   },
-  // ── CET-4 listening: conversation (长对话) — transcript as content ────────
   {
     examProfile: "cet4", section: "listening", taskType: "conversation",
     prompt: "Listen to the conversation and answer the questions.",
@@ -44,13 +41,11 @@ const FIXTURES: {
     ],
     referenceAnswer: null, durationMinutes: 8,
   },
-  // ── CET-4 writing: essay ─────────────────────────────────────────────────
   {
     examProfile: "cet4", section: "writing", taskType: "essay",
     prompt: "Directions: For this part, you are allowed 30 minutes to write an essay on the importance of urban green spaces. You should write at least 120 words but no more than 180 words.",
     content: null, questions: null, referenceAnswer: null, durationMinutes: 30,
   },
-  // ── CET-4 translation: 段落汉译英 ───────────────────────────────────────
   {
     examProfile: "cet4", section: "translation", taskType: "passage_cn_to_en",
     prompt: "Directions: For this part, you are allowed 30 minutes to translate a passage from Chinese into English.\n\n近年来，越来越多的城市开始重视绿色空间的建设。公园和绿地不仅美化了城市环境，还为居民提供了锻炼和放松的场所。研究表明，居住在公园附近的人往往更加健康，生活压力也更小。因此，许多城市已经把增加绿地面积作为城市发展的重要目标。",
@@ -58,7 +53,6 @@ const FIXTURES: {
     referenceAnswer: "In recent years, more and more cities have begun to attach importance to the development of green spaces. Parks and green areas not only beautify the urban environment but also provide residents with places to exercise and relax. Studies show that people living near parks tend to be healthier and experience less stress in their lives. Therefore, many cities have made increasing green space an important goal of urban development.",
     durationMinutes: 30,
   },
-  // ── CET-6 reading: careful reading (longer/harder) ───────────────────────
   {
     examProfile: "cet6", section: "reading", taskType: "careful",
     prompt: "Read the passage and answer the questions.",
@@ -70,7 +64,6 @@ const FIXTURES: {
     ],
     referenceAnswer: null, durationMinutes: 12,
   },
-  // ── CET-6 listening: lecture (讲座) ──────────────────────────────────────
   {
     examProfile: "cet6", section: "listening", taskType: "lecture",
     prompt: "Listen to the lecture and answer the questions.",
@@ -82,13 +75,11 @@ const FIXTURES: {
     ],
     referenceAnswer: null, durationMinutes: 10,
   },
-  // ── CET-6 writing ────────────────────────────────────────────────────────
   {
     examProfile: "cet6", section: "writing", taskType: "essay",
     prompt: "Directions: For this part, you are allowed 30 minutes to write an essay on the question: should cities prioritize green space even when it risks displacing lower-income residents? You should give reasons for your answer and include relevant examples. Write at least 150 words but no more than 200 words.",
     content: null, questions: null, referenceAnswer: null, durationMinutes: 30,
   },
-  // ── CET-6 translation ───────────────────────────────────────────────────
   {
     examProfile: "cet6", section: "translation", taskType: "passage_cn_to_en",
     prompt: "Directions: For this part, you are allowed 30 minutes to translate a passage from Chinese into English.\n\n随着城市化进程的加速，绿色空间的供需矛盾日益突出。一方面，城市土地资源稀缺，开发商倾向于将土地用于商业用途以获取更高的利润；另一方面，公众对宜居环境的需求不断提高，推动政府加大绿地建设的投入。如何在经济效益与公共利益之间取得平衡，已成为城市规划者面临的重要课题。一些城市通过立法确保新建项目必须配套公共绿地，这一做法值得借鉴。",

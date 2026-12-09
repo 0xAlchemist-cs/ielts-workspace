@@ -62,12 +62,7 @@ data/test-fixtures/*.snapshot
 /public/audio
 
 # local tooling artifacts
-/.mimosa/
 /.playwright-mcp/
 
-# mimosa scanner runtime state
 .mimosa/
-src/.mimosa/
-**/.mimosa/
 dist/
-*.tsbuildinfo

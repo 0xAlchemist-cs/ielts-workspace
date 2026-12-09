@@ -4,7 +4,6 @@ import { selectAdaptiveTask, evaluateAttempt } from "@/server/services/ielts-eng
 import { badRequest, readJsonBody } from "@/lib/request";
 import type { IeltsMode } from "@/lib/types";
 
-/** GET /api/ielts/task — adaptive task selection */
 export async function GET(req: Request) {
   const userId = await getUserIdOrNull();
   if (!userId) return NextResponse.json({ error: "no user" }, { status: 401 });
@@ -16,7 +15,6 @@ export async function GET(req: Request) {
   return NextResponse.json({ task, reason, targetChunks, mode });
 }
 
-/** POST /api/ielts/task — submit attempt for evaluation */
 export async function POST(req: Request) {
   const userId = await getUserIdOrNull();
   if (!userId) return NextResponse.json({ error: "no user" }, { status: 401 });

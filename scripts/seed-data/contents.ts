@@ -12,18 +12,17 @@ export interface SeedContent {
   title: string;
   topic: string;
   cefr: CEFR;
-  difficulty: number; // 1-5
-  vocabDensity: number; // 0-1
-  grammarComplexity: number; // 1-5
-  ieltsRelevance: number; // 1-5
+  difficulty: number;
+  vocabDensity: number;
+  grammarComplexity: number;
+  ieltsRelevance: number;
   summaryEn: string;
   minutes: number;
-  body: string; // reading text, or listening transcript (lines joined by \n)
-  clips?: SeedClip[]; // listening only
+  body: string;
+  clips?: SeedClip[];
 }
 
 export const seedContents: SeedContent[] = [
-  // ── Reading ───────────────────────────────────────────────────────────────
   {
     slug: "remote-work",
     type: "reading",
@@ -159,7 +158,6 @@ Critics, however, argue that "sharing" is often just renting with a friendlier n
 One thing is certain: the question is no longer whether we will share, but how to share fairly.`,
   },
 
-  // ── Listening ─────────────────────────────────────────────────────────────
   {
     slug: "weekend-plans",
     type: "listening",
@@ -173,7 +171,7 @@ One thing is certain: the question is no longer whether we will share, but how t
     summaryEn:
       "A casual conversation full of connected speech: gonna, was going to, end up staying home, and a last-minute plan.",
     minutes: 3,
-    body: "", // built from clips
+    body: "",
     clips: [
       {
         speaker: "Mia",

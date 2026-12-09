@@ -3,7 +3,6 @@ import { getAIProviderStatus } from "@/lib/ai";
 import { examConfig } from "@/lib/exam-profiles";
 import { SettingsView } from "./view";
 
-/* ── Settings — appearance, language, rhythm, AI provider. Nothing else. ──── */
 
 export default async function SettingsPage() {
   const cu = await requireUser();

@@ -3,10 +3,6 @@ import { getUserIdOrNull, getActiveExam } from "@/server/current-user";
 import { startExamSession, getLiveExamSession, advanceSection } from "@/server/services/cet-exam-timer";
 import { badRequest, readJsonBody } from "@/lib/request";
 
-/** CET Exam-Mode session — server-clock timing.
- * GET  /api/cet/exam            → current live session (or null)
- * POST /api/cet/exam {phase:"start"|"advance"} → session state
- * All timestamps live in the DB; refresh/remount resume the same clock. */
 
 export async function GET() {
   const userId = await getUserIdOrNull();

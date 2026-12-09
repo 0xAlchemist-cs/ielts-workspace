@@ -1,27 +1,3 @@
-/* ── Step-10 regression: versioned migrations — fresh init, forward upgrade,
- * idempotence, snapshot rollback, production refusal ────────────────────────
- *
- * Before this step the only schema tool was `drizzle-kit push --force` aimed
- * straight at data/app.db: no migration history, no version marker, no
- * snapshot, and nothing separating a throwaway dev database from the real
- * learning history.
- *
- * Contract under test (scripts/db-migrate.mjs + drizzle/ baseline):
- *  M1 fresh database initializes from zero — all tables, integrity ok,
- *     migration journal recorded;
- *  M2 an EXISTING (pre-migration-system) database upgrades forward with its
- *     data byte-for-row intact (row counts unchanged);
- *  M3 re-running the runner is a no-op (journal dedupe, no double DDL);
- *  M4 every run writes a pre-migration VACUUM INTO snapshot; restoring the
- *     snapshot rolls the database back to the pre-run state;
- *  M5 the runner REFUSES the production path (data/app.db) without an
- *     explicit --yes-production, before opening anything;
- *  M6 a guarded db:push is refused when data/app.db exists (fresh
- *     environments pass through).
- *
- * Runs against isolated databases and READ-ONLY production access only.
- *
- * Run: npx tsx scripts/verify-db-migrations.ts   */
 
 import fs from "node:fs";
 import path from "node:path";
@@ -76,18 +52,13 @@ const journalSize = (f: string) => {
   d.close();
   return n;
 };
-/** Every migration shipped in drizzle/ — a fully migrated database holds
- *  exactly one journal entry per file, however many there are. */
 const MIGRATION_FILES = fs.readdirSync(path.join(ROOT, "drizzle")).filter((f) => f.endsWith(".sql"));
 
 async function main() {
-  // full self-clean: leftover snapshots from earlier runs would make M4
-  // restore the OLDEST snapshot (a previous run's state), not this run's
   for (const p of fs.readdirSync(FIX).filter((f) => f.startsWith("mig-"))) {
     fs.rmSync(path.join(FIX, p), { force: true });
   }
 
-  /* ── M1 · fresh database initializes from zero ── */
   const fresh = path.join(FIX, "mig-fresh.db");
   const out1 = runMigrate(fresh);
   check("M1: fresh init exits 0", out1.includes("migrations applied"), out1.slice(0, 60));
@@ -141,7 +112,6 @@ async function main() {
       /USING COVERING INDEX idx_ielts_tasks_skill_difficulty/.test(plan), plan);
   }
 
-  /* ── M3 · idempotence: re-running is a no-op ── */
   const journalBefore = journalSize(existing);
   runMigrate(existing);
   const journalAfter = journalSize(existing);
@@ -150,10 +120,8 @@ async function main() {
     journalBefore === journalAfter, `${journalBefore}→${journalAfter}`);
   check("M3: second run changes no data", JSON.stringify(after) === JSON.stringify(rowsAfter2));
 
-  /* ── M4 · snapshot + rollback ── */
   const snaps = fs.readdirSync(FIX).filter((f) => f.startsWith("mig-existing.db.pre-migrate-"));
   check("M4: pre-migration snapshot(s) written", snaps.length >= 2, `snapshots=${snaps.length}`);
-  // simulate damage post-migration, then roll back to the FIRST snapshot
   {
     const d = new Database(existing);
     d.prepare("CREATE TABLE oops_broken (x integer)").run();
@@ -166,8 +134,7 @@ async function main() {
     JSON.stringify(rolledBack) === JSON.stringify(before), "row counts match pre-run");
   check("M4: restored database has no damage", !Object.keys(rolledBack).includes("oops_broken"));
 
-  /* ── M5 · production refusal (before anything is opened) ── */
-  const prodHashBefore = fs.readFileSync(PROD).toString("hex").slice(0, 0) || null; // marker only
+  const prodHashBefore = fs.readFileSync(PROD).toString("hex").slice(0, 0) || null;
   void prodHashBefore;
   const filesBefore = fs.readdirSync(path.join(ROOT, "data")).filter((f) => f.startsWith("app.db.pre-migrate"));
   let refused = false;
@@ -184,7 +151,6 @@ async function main() {
   check("M5: refusal left no snapshots behind (nothing was opened)",
     filesBefore.length === filesAfter.length && filesAfter.length === 0, `snapshots=${filesAfter.length}`);
 
-  /* ── M6 · db:push guard ── */
   let pushRefused = false;
   try {
     execFileSync("node", [path.join(ROOT, "scripts", "db-push-guard.mjs")], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -192,7 +158,6 @@ async function main() {
     pushRefused = true;
   }
   check("M6: db:push guard refuses when data/app.db exists", pushRefused);
-  // fresh-environment pass-through: guard against a non-existent target
   const passEnv = execFileSync("node", ["-e",
     `const fs=require('fs');const p=${JSON.stringify(path.join(ROOT, "data", "app.db"))};` +
     `const exists=fs.existsSync(p);` +

@@ -5,23 +5,18 @@ import { useReviewAnswer } from "@/hooks/review-answer";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { markStepAction, logEventAction } from "@/app/actions";
-import { Badge, MockBadge, ProgressBar, btn, inputCls } from "@/components/ui";
+import { Badge, MockBadge, btn, inputCls } from "@/components/ui";
 import { toast } from "@/components/motion";
 import { T, useBilingual } from "@/components/i18n";
 import { ChineseReveal } from "@/components/learn";
 import { ArticlePhase, AnalysisSkeleton, type AdHocTarget, type RailTarget, type HighlightTarget } from "./reader";
 import { useSpeechRecognition } from "@/hooks/speech";
-import { speakingPromptByChunk, transferPromptFor, ieltsQuestionFor } from "@/lib/banks";
+import { speakingPromptByChunk, ieltsQuestionFor } from "@/lib/banks";
 import { ChevronLeft, Crosshair, Headphones, Maximize2, Minimize2 } from "lucide-react";
 import { CHUNK_DETECT } from "@/lib/chunk-detect";
 import { plural } from "@/lib/plural";
 import type { SentenceAnalysis, SpeakingFeedback } from "@/lib/types";
 
-/* ── Active Reading Lab — the 8-step guided session ─────────────────────────
- * read (INPUT+NOTICE) → study (DEEP PROCESSING + GENERATION) →
- * recall (RETRIEVAL + CONTEXT TRANSFER) → transfer (SPEAKING + IELTS) → done.
- * Every phase is skippable; every attempt is recorded. The success bar:
- * how many targets moved Passive → Active in one sitting. */
 
 export interface LabTarget extends RailTarget {
   retrievalItemId: number;
@@ -34,7 +29,6 @@ export interface LabTarget extends RailTarget {
 
 type Phase = "read" | "study" | "recall" | "transfer" | "done";
 
-/* one quiet word per phase — the internal 8-step numbering stays internal */
 const PHASE_NAME: Record<Phase, [string, string]> = {
   read: ["Reading", "阅读"],
   study: ["Study", "精研"],
@@ -47,9 +41,6 @@ export function ActiveReadingLab({
   contentId,
   title,
   topic,
-  cefr,
-  difficulty,
-  minutes,
   paragraphs,
   tiers,
   savedVocab,
@@ -59,9 +50,6 @@ export function ActiveReadingLab({
   contentId: number;
   title: string;
   topic: string;
-  cefr: string;
-  difficulty: number;
-  minutes: number;
   paragraphs: { id: number; text: string }[][];
   tiers: Record<string, string>;
   savedVocab: string[];
@@ -70,8 +58,6 @@ export function ActiveReadingLab({
 }) {
   const [phase, setPhase] = useState<Phase>("read");
   const [chunkToOpen, setChunkToOpen] = useState<RailTarget | null>(null);
-  // Articles without pre-set corpus targets let the learner promote tapped
-  // words (saved as their own chunks server-side) into the study session.
   const [extraTargets, setExtraTargets] = useState<LabTarget[]>([]);
   const allTargets = useMemo(
     () => [...targets, ...extraTargets.filter((e) => !targets.some((t) => t.chunkId === e.chunkId))],
@@ -91,8 +77,6 @@ export function ActiveReadingLab({
   const chosen = useMemo(() => allTargets.filter((t) => selected.has(t.chunkId)), [allTargets, selected]);
   const mmss = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 
-  /* focus reading mode — chrome off, article only. Esc exits (unless an
-   * overlay like the word card / drawer owns the key first). */
   const [focus, setFocus] = useState(false);
   useEffect(() => {
     document.documentElement.classList.toggle("reading-focus", focus);
@@ -108,7 +92,6 @@ export function ActiveReadingLab({
     return () => window.removeEventListener("keydown", onKey);
   }, [focus]);
 
-  /* rail → article: scroll to a target's first in-text occurrence and flash it */
   const locateTarget = (chunkId: number) => {
     const el = document.querySelector(`[data-t="${chunkId}"]`);
     if (!el) {
@@ -120,8 +103,6 @@ export function ActiveReadingLab({
     setTimeout(() => el.classList.remove("target-flash"), 1400);
   };
 
-  /* what gets marked in the article: read = everything (chosen accented),
-   * study+ = the chosen set only, so the panel and page stay in sync */
   const highlightTargets: HighlightTarget[] = useMemo(
     () =>
       allTargets.map((t) => ({
@@ -146,7 +127,6 @@ export function ActiveReadingLab({
       return next;
     });
 
-  /* session phases — 4 quiet steps the hairline indicator counts through */
   const PHASE_NODES: { key: Phase; en: string; zh: string }[] = [
     { key: "read", en: "Read", zh: "阅读" },
     { key: "study", en: "Study", zh: "精研" },
@@ -155,13 +135,9 @@ export function ActiveReadingLab({
   ];
 
   const openChunk = (c: LabTarget) => {
-    // fresh object per click so ArticlePhase's identity guard re-opens the drawer
     setChunkToOpen({ ...(c as unknown as RailTarget) });
   };
 
-  /* the learning panel per phase (desktop: side panel; mobile: below).
-   * In the READ phase there is no side panel at all — the article is the
-   * page; targets live in a compact section after the last paragraph. */
   const panel =
     phase === "study" ? (
       <StudyPhase targets={chosen} onDone={() => setPhase("recall")} />
@@ -173,7 +149,6 @@ export function ActiveReadingLab({
 
   return (
     <div className="shell-wide">
-      {/* header — breadcrumb/meta on one line; the mode switch owns the title line */}
       <header className={"mb-5 " + (focus ? "hidden" : "")}>
         <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
           <Link href="/library" className="hover:text-ink"><T en="← Library" zh="← 素材库" /></Link>
@@ -192,8 +167,6 @@ export function ActiveReadingLab({
         </div>
       </header>
 
-      {/* slim session indicator — phase · hairline · n/4 · time · focus.
-       * One quiet line, never a control panel. */}
       <div className="material-header sticky top-[64px] z-20 -mx-4 mb-8 flex items-center gap-3 border-b border-line px-4 py-2.5 sm:-mx-7 sm:px-7">
         {phase !== "read" && phase !== "done" && (
           <button
@@ -238,11 +211,6 @@ export function ActiveReadingLab({
       {phase === "done" ? (
         <DoneSummary targets={chosen} minutes={Math.round(seconds / 60)} />
       ) : (
-        /* ── Article-first: during READ the article is the only column —
-         * centered measure, no rail competing for attention; today's targets
-         * follow the last paragraph as a compact section. Study+ keeps the
-         * dual view (article as context left, working panel right) so scroll
-         * position and reference survive the phase switch. ── */
         <div className="flex flex-col gap-8 lg:flex-row lg:justify-center lg:gap-12">
           <div
             ref={articleRef}
@@ -305,7 +273,6 @@ export function ActiveReadingLab({
   );
 }
 
-/* ── Right-panel rail: today's targets, phase = read ─────────────────────── */
 
 function TargetsRail({
   targets,
@@ -390,7 +357,6 @@ function TargetsRail({
   );
 }
 
-/* ── STEP 3+4 · Deep processing with progressive disclosure + generation ──── */
 
 function StudyPhase({ targets, onDone }: { targets: LabTarget[]; onDone: () => void }) {
   const [idx, setIdx] = useState(0);
@@ -429,7 +395,6 @@ const DIMENSIONS = [
   "IELTS Writing",
 ] as const;
 
-/* Persona: weak-English reader — dimension names get a Chinese twin in 中英 mode. */
 const DIMENSION_ZH: Record<(typeof DIMENSIONS)[number], string> = {
   Meaning: "含义",
   Pattern: "句式",
@@ -458,15 +423,16 @@ function StudyCard({ target, onNext, last }: { target: LabTarget; onNext: () => 
   const [busy, setBusy] = useState(false);
   const [, start] = useTransition();
 
+  const example = target.examples[0] ?? target.text;
   useEffect(() => {
     fetch("/api/ai/sentence", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sentence: target.examples[0] ?? target.text }),
+      body: JSON.stringify({ sentence: example }),
     })
       .then((r) => r.json())
       .then((d) => !d.error && setAnalysis(d));
-  }, [target.chunkId]);
+  }, [target.chunkId, example]);
 
   const judge = async () => {
     if (!sentence.trim() || busy) return;
@@ -549,7 +515,6 @@ function StudyCard({ target, onNext, last }: { target: LabTarget; onNext: () => 
         {analysis?.isMock && <MockBadge />}
       </div>
 
-      {/* progressive disclosure */}
       <div className="space-y-2">
         {DIMENSIONS.slice(0, revealed).map((d) => (
           <div key={d} className="enter rounded-xl bg-black/[0.025] px-4 py-3">
@@ -572,7 +537,6 @@ function StudyCard({ target, onNext, last }: { target: LabTarget; onNext: () => 
         <p className="text-center text-[12px] text-ink-3">All 8 dimensions revealed — now make it yours ↓</p>
       )}
 
-      {/* STEP 4 — generation */}
       <div className="rounded-xl border border-accent/25 bg-accent/[0.04] px-4 py-4">
         <div className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-accent-text">
           Generation · 生成你自己的句子
@@ -634,7 +598,6 @@ function StudyCard({ target, onNext, last }: { target: LabTarget; onNext: () => 
   );
 }
 
-/* ── STEP 5+6 · Closed-book retrieval + context transfer ──────────────────── */
 
 function RecallPhase({ targets, onDone }: { targets: LabTarget[]; onDone: () => void }) {
   const [idx, setIdx] = useState(0);
@@ -680,7 +643,6 @@ function RecallCard({ target, onNext, last }: { target: LabTarget; onNext: () =>
     <div className="card-specular space-y-4 rounded-2xl bg-surface p-6">
       <div className="text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-3">Retrieval · 闭卷提取（表达已隐藏）</div>
 
-      {/* STEP 5 — produce from Chinese cue */}
       {!zhResult ? (
         <div className="space-y-3">
           <p className="text-[17px] font-medium leading-relaxed text-ink">{target.zhCue}</p>
@@ -715,7 +677,6 @@ function RecallCard({ target, onNext, last }: { target: LabTarget; onNext: () =>
             )}
           </div>
 
-          {/* STEP 6 — context transfer */}
           {ctxResult === null ? (
             <div className="space-y-2.5 rounded-xl border border-[#5856d6]/25 bg-[#5856d6]/[0.05] px-4 py-4">
               <div className="text-[12px] font-semibold uppercase tracking-wide text-[#4344b8]">
@@ -765,7 +726,6 @@ function RecallCard({ target, onNext, last }: { target: LabTarget; onNext: () =>
   );
 }
 
-/* ── STEP 7+8 · Speaking + IELTS transfer ─────────────────────────────────── */
 
 function TransferPhase({ targets, onDone }: { targets: LabTarget[]; onDone: () => void }) {
   const first = targets[0];
@@ -879,7 +839,6 @@ function SpeakingCard({
   );
 }
 
-/* ── Session summary ──────────────────────────────────────────────────────── */
 
 function DoneSummary({ targets, minutes }: { targets: LabTarget[]; minutes: number }) {
   return (

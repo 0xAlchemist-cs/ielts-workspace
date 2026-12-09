@@ -3,9 +3,6 @@ import { getUserIdOrNull } from "@/server/current-user";
 import { badRequest, readJsonBody } from "@/lib/request";
 import { startWrongPractice } from "@/server/services/wrong-practice";
 
-/** POST /api/wrong-practice/start {errorId} — begin a two-stage practice
- *  session for one Error-Bank row. Returns WHY + two fresh contexts; the
- *  correct form is never sent to the client before grading. */
 
 export async function POST(req: Request) {
   const userId = await getUserIdOrNull();

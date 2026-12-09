@@ -1,7 +1,4 @@
 import { submitRetentionReview } from "../src/server/services/retention";
-/** V10 7-day + 14-day simulation — produces artifacts/V10_7_DAY_SIMULATION.md.
- *  Isolated learner; each day: snapshot plan/queue/reasons, drive the day's
- *  scripted events through the REAL services, record outcomes + next due dates. */
 import { eq } from "drizzle-orm";
 import { db } from "../src/db";
 import { chunks as chunksT, learningProfiles, retrievalItems, users } from "../src/db/schema";
@@ -17,7 +14,6 @@ async function main() {
   const userId = u.id;
   await db.insert(learningProfiles).values({ userId, cefr: "B1", immersionLevel: 1, dailyMinutes: 30 });
 
-  // seed 8 learnable chunks
   const items: { id: number; text: string }[] = [];
   for (let i = 0; i < 8; i++) {
     const [c] = await db
@@ -70,7 +66,6 @@ async function main() {
     log.push(`- outcomes: next due (items 0-3) in ${dues.join("/")} days`, "");
   }
 
-  // ── 14-day extension: missed day, repeated failure+recovery, CEFR change ──
   log.push("# Part 2 — 14-day extension", "");
   const script14: [string, () => Promise<void>][] = [
     ["MISSED DAY (no study — simulated 4-day absence)", async () => { await db.update(retrievalItems).set({ dueAt: Date.now() - 4 * DAY }).where(eq(retrievalItems.userId, userId)); }],
@@ -87,7 +82,6 @@ async function main() {
     log.push("");
   }
 
-  // stability verdicts
   const finalQ = await generateReviewQueue(userId, 30);
   const negativeIntervals = await db.select().from(retrievalItems).where(eq(retrievalItems.userId, userId));
   const bad = negativeIntervals.filter((r) => r.intervalDays < 1 || r.dueAt < Date.now() - 365 * DAY);
@@ -100,7 +94,6 @@ async function main() {
   writeFileSync("artifacts/V10_7_DAY_SIMULATION.md", log.join("\n"), "utf-8");
   console.log(log.filter((l) => l.startsWith("## Day") || l.startsWith("- plan") || l.startsWith("## Invariant")).join("\n").slice(0, 2600));
 
-  // cleanup
   await db.delete(retrievalItems).where(eq(retrievalItems.userId, userId));
   await db.delete(chunksT).where(eq(chunksT.userId, userId));
   await db.delete(learningProfiles).where(eq(learningProfiles.userId, userId));

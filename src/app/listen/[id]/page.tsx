@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { chunks as chunksT, contents, listeningClips, retrievalItems, sentences as sentencesT, vocabularies } from "@/db/schema";
+import { contents, listeningClips, retrievalItems, sentences as sentencesT, vocabularies } from "@/db/schema";
 import { requireUser } from "@/server/current-user";
 import { getCorpusChunksForContent, saveCorpusChunk } from "@/server/services/bank";
 import { ensureRetrievalItem } from "@/server/services/retrieval";
@@ -9,7 +9,6 @@ import { getListeningProfile } from "@/server/services/listening";
 import { CHUNK_DETECT } from "@/lib/chunk-detect";
 import { autoPhenomena } from "@/lib/spoken-form";
 import { speakingPromptByChunk } from "@/lib/banks";
-import { splitSentences } from "@/lib/text";
 import { ListeningLab, type ListenTarget, type ListenClip } from "./lab";
 
 export default async function ListenPage({ params }: { params: Promise<{ id: string }> }) {
@@ -22,7 +21,6 @@ export default async function ListenPage({ params }: { params: Promise<{ id: str
 
   const transcriptNeeded = content.type === "listening" && !content.body.trim();
 
-  // clips: real annotated > synthesized from sentences > (empty → paste flow)
   let clipRows = (
     await db.select().from(listeningClips).where(eq(listeningClips.contentId, contentId))
   ).sort((a, b) => a.orderNo - b.orderNo);
@@ -53,7 +51,6 @@ export default async function ListenPage({ params }: { params: Promise<{ id: str
     };
   });
 
-  // ── targets: chunks detected in the clips (user copies + retrieval ids) ──
   const transcript = clips.map((c) => c.text).join(" ");
   const corpusAll = await getCorpusChunksForContent(contentId);
   const detected = corpusAll.filter((c) => c.sourceContentId === contentId || CHUNK_DETECT[c.text]?.test(transcript));
@@ -91,7 +88,6 @@ export default async function ListenPage({ params }: { params: Promise<{ id: str
     });
   }
 
-  // known-vocab set for "known but not recognized" checks
   const savedVocab = new Set(
     (
       await db

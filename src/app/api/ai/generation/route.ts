@@ -21,7 +21,6 @@ export interface GenerationVerdict {
   errors: { wrong: string; correct: string; explanation: string }[];
 }
 
-/** STEP 4 — judge the learner's own sentence about their own life. */
 export async function POST(req: Request) {
   const userId = await getUserIdOrNull();
   if (!userId) return NextResponse.json({ error: "no user" }, { status: 401 });

@@ -6,12 +6,6 @@ import { T } from "@/components/i18n";
 
 export const dynamic = "force-dynamic";
 
-/* ── V16.2 Practice — the chooser for ACTIVE learning. It never tells you
- *    what you SHOULD do today (that's Today/Planner's job); it answers
- *    "if I want to practise right now, what can I pick?" — five doors into
- *    existing surfaces, zero new engines. Review lives here too, with its
- *    live count quoted from the canonical queue. Static /practice coexists
- *    with /practice/[errorId] (wrong→practice deep link). */
 
 export default async function PracticeHubPage() {
   const cu = await requireUser();

@@ -3,18 +3,13 @@
 import { useState, useEffect, useRef, useTransition } from "react";
 import Link from "next/link";
 import { markStepAction } from "@/app/actions";
-import { Badge, Card, ProgressBar, btn, inputCls } from "@/components/ui";
-import { toast } from "@/components/motion";
+import { Badge, Card, btn, inputCls } from "@/components/ui";
 import { Segmented } from "@/components/motion";
 import { T, useBilingual } from "@/components/i18n";
 
 type Mode = "learning" | "exam";
 type Stage = "select" | "task" | "result";
 
-/* ── Learner-facing translations ─────────────────────────────────────────────
- * Persona: a Chinese IELTS candidate with weak basics. In bilingual mode the
- * UI chrome AND engine-produced diagnostics must read fully in Chinese —
- * raw English notes are only acceptable in immersion mode. */
 const SKILL_LABEL: Record<string, string> = {
   overall: "Overall 综合",
   reading: "Reading 阅读",
@@ -39,7 +34,6 @@ function translateDiagnosis(s: string): string {
       "回答太短 —— 用理由和例子展开观点",
   };
   if (canned[s]) return canned[s];
-  // engine composes some rows as "skill: note" — localize the skill prefix
   const m = s.match(/^([a-z_]+): (.*)$/);
   if (m && SKILL_LABEL[m[1]]) return `${SKILL_LABEL[m[1]]}：${translateNote(m[2])}`;
   return s;
@@ -81,10 +75,11 @@ export function IeltsEngineView() {
   const [busy, start] = useTransition();
   const submitRef = useRef<() => void>(() => {});
 
-  // Timer for exam mode
+  const taskId = task?.id;
+  const examMinutes = task?.timeLimitMinutes;
   useEffect(() => {
-    if (stage !== "task" || mode !== "exam" || !task) return;
-    const total = task.timeLimitMinutes * 60;
+    if (stage !== "task" || mode !== "exam" || examMinutes === undefined) return;
+    const total = examMinutes * 60;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- timer initialization
     setTimeLeft(total);
     const t = setInterval(() => {
@@ -98,7 +93,7 @@ export function IeltsEngineView() {
       });
     }, 1000);
     return () => clearInterval(t);
-  }, [stage, mode, task?.id]);
+  }, [stage, mode, taskId, examMinutes]);
 
   const fetchTask = async (selectedMode: Mode) => {
     setLoading(true);
@@ -140,7 +135,6 @@ export function IeltsEngineView() {
     });
   };
 
-  /* Abandon the current task — nothing is submitted or recorded. */
   const exitTask = () => {
     setStage("select");
     setTask(null);
@@ -148,7 +142,6 @@ export function IeltsEngineView() {
     setResult(null);
   };
 
-  // Keep the timer's submit callback current
   useEffect(() => {
     submitRef.current = submitTask;
   });
@@ -180,7 +173,6 @@ export function IeltsEngineView() {
         />
       </header>
 
-      {/* Mode explanation */}
       {mode === "exam" && stage === "select" && (
         <div className="mb-4 rounded-xl bg-err/[0.05] px-4 py-3 text-[12.5px] leading-relaxed text-ink-2">
           <b className="text-err-text"><T en="Exam Mode:" zh="考试模式：" /></b>{" "}
@@ -188,7 +180,6 @@ export function IeltsEngineView() {
         </div>
       )}
 
-      {/* Stage: task selection */}
       {stage === "select" && (
         <div className="mx-auto max-w-2xl space-y-4">
           <Card title={<T en="Adaptive Task Selection" zh="自适应选题" />}>
@@ -203,7 +194,6 @@ export function IeltsEngineView() {
             </button>
           </Card>
 
-          {/* Target chunks for transfer (engine-known, not user-facing instructions) */}
           {targetChunks.length > 0 && mode === "learning" && stage === "select" && (
             <Card title={<T en="Transfer targets (engine-selected)" zh="迁移靶标（引擎选定）" />}>
               <div className="flex flex-wrap gap-1.5">
@@ -219,7 +209,6 @@ export function IeltsEngineView() {
         </div>
       )}
 
-      {/* Stage: doing the task */}
       {stage === "task" && task && (
         <div className="mx-auto max-w-3xl space-y-4">
           {mode === "exam" && (
@@ -242,7 +231,6 @@ export function IeltsEngineView() {
             )}
           </Card>
 
-          {/* Reading/listening content */}
           {task.content && (
             <Card title={task.skill === "listening" ? "Transcript (play after answering)" : "Passage"}>
               {task.skill === "listening" && mode === "exam" ? (
@@ -259,7 +247,6 @@ export function IeltsEngineView() {
             </Card>
           )}
 
-          {/* Questions */}
           {task.questions && task.questions.length > 0 && (
             <Card title={`Questions (${task.questions.length})`}>
               <div className="space-y-4">
@@ -290,7 +277,6 @@ export function IeltsEngineView() {
                         className={`${inputCls} mt-2`}
                       />
                     )}
-                    {/* Learning mode: show sub-skill */}
                     {mode === "learning" && (
                       <p className="mt-1.5 text-[12px] text-ink-3">Tests: {q.subSkill.replace(/_/g, " ")}</p>
                     )}
@@ -300,7 +286,6 @@ export function IeltsEngineView() {
             </Card>
           )}
 
-          {/* Speaking/Writing input */}
           {(!task.questions || task.questions.length === 0) && (
             <Card title={task.skill === "writing" ? "Your essay" : "Your answer"}>
               <textarea
@@ -330,7 +315,6 @@ export function IeltsEngineView() {
         </div>
       )}
 
-      {/* Stage: results */}
       {stage === "result" && result && task && (
         <div className="enter mx-auto max-w-3xl space-y-4">
           <Card title={<T en="Practice result" zh="练习结果" />}>
@@ -355,7 +339,6 @@ export function IeltsEngineView() {
             </div>
           </Card>
 
-          {/* Language Acquisition vs IELTS Performance */}
           {result.transferResults.length > 0 && (
             <Card title={<T en="Language Transfer Detected" zh="检测到语言迁移" />}>
               <div className="flex flex-wrap gap-1.5">
@@ -372,7 +355,6 @@ export function IeltsEngineView() {
             </Card>
           )}
 
-          {/* Sub-skill breakdown */}
           {result.subSkillResults.length > 0 && (
             <Card
               title={<T en="Sub-skill breakdown" zh="子技能分解" />}
@@ -396,7 +378,6 @@ export function IeltsEngineView() {
             </Card>
           )}
 
-          {/* Strategy vs Language separation */}
           <div className="grid gap-3 sm:grid-cols-2">
             {result.strategyIssues.length > 0 && (
               <Card title={<T en="🎯 Strategy Issues" zh="考试策略问题" />} subtitle={<T en="Not language problems — test approach" zh="不是语言问题——考试方法" />}>
@@ -433,5 +414,5 @@ export function IeltsEngineView() {
 }
 
 function AiNudge() {
-  return null; // Already shown on other pages
+  return null;
 }

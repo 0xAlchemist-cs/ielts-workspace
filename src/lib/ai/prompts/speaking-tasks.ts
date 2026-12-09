@@ -1,14 +1,8 @@
-/* ── IELTS Speaking prompt profiles by CEFR (V9) ────────────────────────────
- * One task pool per level, human words only — no engine terminology. Tasks
- * rotate with the day; the learner's top weak expression is woven in
- * naturally when one is due. */
 
 export interface SpeakingTask {
   focusEn: string;
   focusZh: string;
   questions: string[];
-  /** per-question tag so memory can bias selection (V11): reason-type tasks
-   * push producing explanations when the learner recognises but can't produce */
   tags?: ("reason" | "describe" | "argue")[];
 }
 
@@ -56,10 +50,6 @@ export function speakingTaskFor(level: string): SpeakingTask {
   return TASKS[level] ?? TASKS.B1;
 }
 
-/** Weave the day's question with the learner's weak expression — an
- * invitation, never an order ("try to use it if it fits"). When memory says
- * the learner recognises-but-cannot-produce, prefer a reason-type question
- * (producing explanations is exactly the gap). */
 export function personalizeSpeakingTask(
   task: SpeakingTask,
   weakExpression: string | null | undefined = null,

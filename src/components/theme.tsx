@@ -3,16 +3,9 @@
 import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 
-/* ── Theme: Light / Dark, persisted, follows system until first choice ──────
- * The class is set by THEME_SCRIPT before first paint (no flash), then
- * toggled here. Raw tokens in globals.css do the rest. */
 
 export const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem("theme");var d=t?t==="dark":window.matchMedia("(prefers-color-scheme: dark)").matches;if(d)document.documentElement.classList.add("dark");}catch(e){}})();`;
 
-/* ── Font size: global zoom steps, persisted, applied pre-paint ──────────────
- * The app sizes text in px utility classes, so rem scaling would be a no-op;
- * `zoom` on <body> scales the whole layout coherently (supported in every
- * modern engine) without breaking dialogs or reading measure. */
 export const FONT_ZOOM_STEPS = [0.9, 1, 1.15, 1.3, 1.45] as const;
 export type FontZoom = (typeof FONT_ZOOM_STEPS)[number];
 
@@ -25,11 +18,6 @@ export function applyFontZoom(z: FontZoom) {
   } catch {
     /* private mode */
   }
-}
-
-export function nextFontZoom(current: number): FontZoom {
-  const idx = FONT_ZOOM_STEPS.findIndex((s) => s >= current - 0.001);
-  return FONT_ZOOM_STEPS[(idx + 1) % FONT_ZOOM_STEPS.length];
 }
 
 export function applyTheme(dark: boolean) {

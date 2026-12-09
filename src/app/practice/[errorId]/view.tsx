@@ -31,7 +31,7 @@ interface SubmitResponse {
 
 type Phase = "loading" | "load-error" | "recall" | "recall-feedback" | "transfer" | "transfer-feedback" | "done" | "failed";
 
-export function WrongPracticeView({ errorId, wrongForm, category }: { errorId: number; wrongForm: string; category: string }) {
+export function WrongPracticeView({ errorId, wrongForm }: { errorId: number; wrongForm: string }) {
   const [session, setSession] = useState<StartResponse | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -100,13 +100,11 @@ export function WrongPracticeView({ errorId, wrongForm, category }: { errorId: n
 
   return (
     <div className="mx-auto w-full max-w-xl">
-      {/* back to where you came from */}
       <Link href="/errors" className="press mb-3 inline-flex items-center gap-1 text-[12.5px] font-medium text-ink-3 hover:text-ink">
         <ChevronDown size={13} className="-rotate-90" />
         <T en="Mistakes" zh="惯犯错误" />
       </Link>
 
-      {/* WHY — plain language, no engine words */}
       <p className="text-[12px] font-medium uppercase tracking-[0.07em] text-ink-3">
         <T en="Practice this mistake" zh="练这个错" />
       </p>
@@ -115,7 +113,6 @@ export function WrongPracticeView({ errorId, wrongForm, category }: { errorId: n
         <T en={session?.why.en ?? ""} zh={session?.why.zh ?? ""} />
       </p>
 
-      {/* Stage 1 — Recall */}
       {(phase === "recall" || phase === "recall-feedback") && session && (
         <div className="card-specular mt-6 rounded-2xl bg-surface p-5">
           <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-ink-3">
@@ -165,7 +162,6 @@ export function WrongPracticeView({ errorId, wrongForm, category }: { errorId: n
         </div>
       )}
 
-      {/* Stage 2 — Transfer */}
       {(phase === "transfer" || phase === "transfer-feedback") && session && (
         <div className="card-specular mt-4 rounded-2xl bg-surface p-5">
           <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-ink-3">
@@ -207,7 +203,6 @@ export function WrongPracticeView({ errorId, wrongForm, category }: { errorId: n
         </div>
       )}
 
-      {/* Done / Failed screens */}
       {phase === "done" && (
         <div className="card-specular mt-4 rounded-2xl bg-surface p-6 text-center">
           <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-ok/[0.12]">

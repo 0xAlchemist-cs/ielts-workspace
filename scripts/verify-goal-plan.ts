@@ -1,43 +1,8 @@
-/* ── Goal plan + progress charts regression ──────────────────────────────────
- *
- * The Progress page used to be text-only, and the target band the learner
- * sets in Settings fed nothing but a per-skill state label. New contract —
- * the plan and every chart are derived from the SAME evidence the readiness
- * card already uses, under the evidence policy (src/lib/evidence.ts):
- *
- *  G1 the plan is anchored on the target band from Settings; with no target
- *     it says so and never invents a gap;
- *  G2 a skill's current band is the mean of LIVE graded samples only — a
- *     mock-graded attempt never draws a band (single evidence gate);
- *  G3 a skill without graded samples has NO band (null), is flagged as
- *     needing evidence and gets a concrete next action — never a 0 or a guess;
- *  G4 priority order = largest gap first, then unmeasured skills, then
- *     on-track / strong; changing the target re-aims the order and never
- *     touches a history row;
- *  G5 the daily minute split follows the priority and always sums to the
- *     learner's daily minutes;
- *  G6 trend series are time-sorted, exclude mock rows and keep each point's
- *     evidence source;
- *  G7 the activity heatmap buckets by LOCAL day (todayKey), covers the
- *     learner's real span, is week-aligned, and counts only real event rows;
- *  G8 the memory ladder counts every retrieval item exactly once;
- *  G9 CET has no score model → no bands, no gaps, no minute split;
- *  G10 building the plan and the charts writes nothing;
- *  G11 the chart scale covers the whole band range — a band below 4 (a real
- *     learner's reading practice grades at 3.0) is drawn, not clipped off.
- *
- * Runs on an ISOLATED database (data/test-fixtures/goal-plan-test.db): the
- * production app.db is only ever opened READ-ONLY (schema DDL copy). Every
- * src/ import is dynamic and happens AFTER process.env.IELTS_DB_PATH is set —
- * never add a static import of ../src here, it would eagerly open the
- * default DB.
- *
- * Run: npx tsx scripts/verify-goal-plan.ts   */
 
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import type { GoalPlan } from "../src/lib/goal-plan-types"; // type-only: erased at runtime, never opens the default DB
+import type { GoalPlan } from "../src/lib/goal-plan-types";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const ISO_DB = path.join(ROOT, "data", "test-fixtures", "goal-plan-test.db");
@@ -110,7 +75,6 @@ async function main() {
       feedback: { overallEstimate: band, isMock: false }, ieltsScores: { lexical: band }, createdAt: at,
     });
 
-  // local-time helper: h:mm on a day relative to today (DST-safe construction)
   const now = new Date();
   const at = (dayOffset: number, h: number, mi: number) => {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset);
@@ -119,12 +83,10 @@ async function main() {
   };
   const dayKey = (dayOffset: number) => todayKey(new Date(at(dayOffset, 12, 0)));
 
-  /* ── G7 (pure) · local-day bucketing ─────────────────────────────────── */
   check("G7: 00:05 local belongs to today, 23:55 to yesterday",
     localDayKey(at(0, 0, 5)) === todayKey() && localDayKey(at(-1, 23, 55)) === dayKey(-1),
     `${localDayKey(at(0, 0, 5))} / ${localDayKey(at(-1, 23, 55))} vs ${todayKey()} / ${dayKey(-1)}`);
 
-  /* ── G1/G3 · no target, no evidence → no invented gap ─────────────────── */
   const fresh = await mkUser("__gp_fresh__", "ielts", null);
   const pFresh = await buildGoalPlan(fresh, "ielts");
   check("G1: target unset → plan.targetBand null, IELTS still supports a target",
@@ -145,7 +107,6 @@ async function main() {
     firstTarget.skills.reduce((a, s) => a + (s.minutes ?? 0), 0) === firstTarget.dailyMinutes);
 
 
-  /* ── G2 · mock-graded essays never draw a band ────────────────────────── */
   const mockUser = await mkUser("__gp_mock__", "ielts", 7);
   for (const band of [7.5, 8, 7]) {
     await db.insert(writingAttempts).values({
@@ -163,12 +124,10 @@ async function main() {
   check("G6: trend series for a mock-only skill is empty (no pseudo-band points)",
     tMock.points.length === 0, `points=${tMock.points.length}`);
 
-  /* ── G2–G6 · the real case: weak writing, on-track reading, two blanks ── */
   const gapUser = await mkUser("__gp_gap__", "ielts", 7);
   await liveEssay(gapUser, 5.5, at(-9, 10, 0));
   await liveEssay(gapUser, 6.0, at(-8, 10, 0));
   await liveEssay(gapUser, 6.5, at(-7, 10, 0));
-  // one mock essay in between — it is activity, never a band
   await db.insert(writingAttempts).values({
     userId: gapUser, taskType: "task2", prompt: "p", text: "essay",
     feedback: { overallEstimate: 9, isMock: true }, ieltsScores: {}, createdAt: at(-6, 10, 0),
@@ -179,7 +138,6 @@ async function main() {
       responses: { taskSkill: "reading" }, band: 7, subSkillResults: [], createdAt: at(-5 + i, 15, 0),
     });
   }
-  // unattributed attempt (no taskSkill) belongs to neither skill — readiness P2 rule
   await db.insert(ieltsAttempts).values({
     userId: gapUser, taskId: 799, mode: "learning", responses: {}, band: 8, subSkillResults: [], createdAt: at(-1, 9, 0),
   });
@@ -239,7 +197,6 @@ async function main() {
   check("G6: listening/speaking have no points and say what creates evidence",
     trends.filter((t) => t.skill === "listening" || t.skill === "speaking").every((t) => t.points.length === 0 && t.how.en.length > 0 && t.how.zh.length > 0));
 
-  /* ── G4 · changing the target re-aims, history untouched ──────────────── */
   const historyBefore = (
     await db.select({ n: sql<number>`count(*)` }).from(writingAttempts).where(eq(writingAttempts.userId, gapUser))
   )[0].n + (
@@ -263,13 +220,11 @@ async function main() {
   check("G5: re-aimed split still sums to 45", p2.skills.reduce((a, s) => a + (s.minutes ?? 0), 0) === 45);
   check("G4: history rows untouched by the target change", historyBefore === historyAfter, `${historyBefore} → ${historyAfter}`);
 
-  // readiness itself now exposes the numeric mean (the plan reads it, never a dev string)
   const rd = await buildReadiness(gapUser, "ielts");
   check("readiness exposes meanBand: writing 6.0, listening null (no evidence)",
     near(rd.skills.find((s) => s.skill === "writing")?.meanBand, 6) && rd.skills.find((s) => s.skill === "listening")?.meanBand === null,
     JSON.stringify(rd.skills.map((s) => [s.skill, s.meanBand])));
 
-  /* ── G7 · activity heatmap ────────────────────────────────────────────── */
   const heatUser = await mkUser("__gp_heat__", "ielts", 6.5);
   const [chunk] = await db.insert(chunksT).values({
     userId: heatUser, text: "heatmap chunk", meaningEn: "en", meaningZh: "zh", pattern: "p", examples: ["Example."],
@@ -286,12 +241,10 @@ async function main() {
     userId: heatUser, taskType: "task2", prompt: "p", text: "essay",
     feedback: { overallEstimate: 6, isMock: true }, ieltsScores: {}, createdAt: at(-1, 12, 0),
   });
-  // the learner's first act, 40 days back — the range must reach it
   await db.insert(reviewHistory).values({
     retrievalItemId: item.id, userId: heatUser, mode: "cloze", prompt: "p", expected: "e", userResponse: "u",
     correct: 0, quality: 2, createdAt: at(-40, 9, 0),
   });
-  // reading session opened on day −5 and revisited on day −4 → one act each day
   await db.insert(contentHistory).values({
     userId: heatUser, contentId: 424242, skill: "reading",
     startedAt: at(-5, 10, 0), lastUsedAt: at(-4, 10, 0), timesUsed: 2, completionStatus: "completed",
@@ -331,7 +284,6 @@ async function main() {
       cFresh.activity.days.every((d) => d.count === 0),
     `total=${cFresh.activity.total} len=${cFresh.activity.days.length}`);
 
-  /* ── G8 · memory ladder ────────────────────────────────────────────────── */
   const memUser = await mkUser("__gp_mem__", "ielts", 6.5);
   const base = { achievedAt: {}, contexts: [], productionHits: 0, productionMisses: 0, contextualHits: 0, contextualMisses: 0 };
   const ladderStates = ["exposure", "understanding", "recognition", "retrieval", "usage", "transfer", "retention"] as const;
@@ -345,7 +297,6 @@ async function main() {
       });
     }
   }
-  // legacy row whose state key is missing → the bottom rung, never dropped
   await db.insert(retrievalItems).values({
     userId: memUser, itemType: "vocab", itemId: 5999, dueAt: at(-1, 8, 0), learningState: { ...base } as never,
   });
@@ -357,13 +308,11 @@ async function main() {
     `total=${cMem.memoryTotal} sum=${cMem.memory.reduce((a, m) => a + m.count, 0)}`);
   check("G8: a legacy row without a state falls to the bottom rung",
     cMem.memory[0].count === 4, `exposure=${cMem.memory[0].count}`);
-  // 9 items: 4 sit at exposure (3 + the legacy row), 5 have climbed higher
   check("G8: 'reached' is cumulative — every item at a rung or above (9 → 5 → 4 → 2 → 1 → 1 → 1)",
     cMem.memory.map((m) => m.reached).join(",") === "9,5,4,2,1,1,1", cMem.memory.map((m) => m.reached).join(","));
   check("G8: another learner's items never leak into this ladder",
     (await buildProgressCharts(fresh, "ielts")).memoryTotal === 0);
 
-  /* ── G9 · CET has no score model ──────────────────────────────────────── */
   const cetUser = await mkUser("__gp_cet__", "cet4", null);
   const pCet = await buildGoalPlan(cetUser, "cet4");
   check("G9: CET plan declares no target support and carries no bands/gaps/ranks/minutes",
@@ -374,7 +323,6 @@ async function main() {
   check("G9: CET gets activity + memory charts but no band trend",
     cCet.trend === null && cCet.activity.days.length > 0 && cCet.memory.length === 7);
 
-  /* ── G10 · derived on demand — nothing is written ─────────────────────── */
   const derivedBefore = {
     progress: (await db.select({ n: sql<number>`count(*)` }).from(userProgress))[0].n,
     snapshots: (await db.select({ n: sql<number>`count(*)` }).from(learningSnapshots))[0].n,
@@ -391,10 +339,6 @@ async function main() {
     derivedBefore.progress === derivedAfter.progress && derivedBefore.snapshots === derivedAfter.snapshots,
     JSON.stringify({ derivedBefore, derivedAfter }));
 
-  /* ── G11 · the charts can draw every band the data hands them ───────────
-   * The chart scale started at band 4, so a learner whose reading practice
-   * grades at 3.0 fell off the picture: an invisible point, a bar with a
-   * negative width. The real learner's database holds exactly that band. */
   const lowUser = await mkUser("__gp_low__", "ielts", 6.5);
   for (let i = 0; i < 3; i++) {
     await db.insert(ieltsAttempts).values({

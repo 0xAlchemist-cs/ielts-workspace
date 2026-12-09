@@ -42,7 +42,6 @@ async function main() {
     const dueAgo = (id: number, days: number) =>
       db.update(retrievalItems).set({ dueAt: Date.now() - days * DAY }).where(eq(retrievalItems.id, id));
 
-    /* ── D1 · Learn: mission generates, first retrievals happen ─────────── */
     const mission = await generateTodayMission(uid);
     const plan = mission.plan as MissionPlan;
     check("D1 mission generated with retrieval step", plan.retrieval.status === "pending");
@@ -50,7 +49,6 @@ async function main() {
     for (const q of await generateReviewQueue(uid, 12)) {
       if (q.itemType === "chunk") chunkIds.push(q.retrievalItemId);
     }
-    // seed two owned chunks via error-free path: bank chunks directly
     const [c1] = await db.insert((await import("../src/db/schema")).chunks).values({
       userId: uid, text: "as a result", meaningEn: "therefore", meaningZh: "因此", examples: [],
     }).returning();
@@ -66,24 +64,20 @@ async function main() {
     log("1", `learn: chunk retrieved q=${r1?.quality}`);
     check("D1 evidence created (review_history row)", (await db.select().from(reviewHistory).where(eq(reviewHistory.userId, uid))).length >= 1);
 
-    /* ── D2 · Review: item comes back ───────────────────────────────────── */
     await dueAgo(i1.id, 2);
     const d2q = await generateReviewQueue(uid, 10);
     check("D2 reviewed item back in queue with overdue reason", d2q.some((q) => q.retrievalItemId === i1.id && q.reasons.includes("overdue")));
     await submitRetentionReview(uid, i1.id, "production", "As a result of the rain, we stayed in.");
     log("2", `review: queue=${d2q.length}`);
 
-    /* ── D3 · New context: transfer succeeds ────────────────────────────── */
     const r3 = await submitRetentionReview(uid, i1.id, "context_transfer", "In exams, timing as a result matters.");
     check("D3 new-context success recorded", (r3?.quality ?? 0) >= 3);
     log("3", `new context q=${r3?.quality}`);
 
-    /* ── D4 · Mistake: a real error enters the bank ─────────────────────── */
     const err = await addError(uid, { category: "vocabulary", wrongForm: "farming", correctForm: "agriculture", explanation: "Q2 — IELTSCB report", sourceModule: "ieltscb_reading" });
     const [errItem] = await db.select().from(retrievalItems).where(and(eq(retrievalItems.userId, uid), eq(retrievalItems.itemType, "error"), eq(retrievalItems.itemId, err.id))).limit(1);
     log("4", `mistake banked: ${err.wrongForm}`);
 
-    /* ── D5 · Wrong Practice (fail then pass) ───────────────────────────── */
     const s1 = await startWrongPractice(uid, err.id);
     const f1 = await submitWrongPractice(uid, s1.ok ? s1.sessionId : "", err.id, "retrieval", "farming");
     check("D5 wrong-practice fail → incorrect + rescheduled", f1.ok && f1.result === "incorrect");
@@ -93,26 +87,22 @@ async function main() {
     check("D5 wrong-practice transfer success", t2.ok && t2.quality === 5);
     log("5", "wrong→practice complete");
 
-    /* ── D6 · Review again: error returns via queue ─────────────────────── */
     await dueAgo(errItem.id, 6);
     const d6q = await generateReviewQueue(uid, 10);
     check("D6 error back in queue with recurring_error + wrong_practice reasons",
       d6q.some((q) => q.retrievalItemId === errItem.id && q.reasons.includes("recurring_error") && q.reasons.includes("wrong_practice")));
     log("6", `review queue=${d6q.length}`);
 
-    /* ── D7 · Progress tells the story ──────────────────────────────────── */
     const story7 = await buildLearningStory(uid);
     check("D7 progress shows recent practice + problems + next", story7.recent.length >= 3 && story7.problems.some((p) => p.errorId === err.id) && story7.next.count >= 0);
     log("7", `story: recent=${story7.recent.length} problems=${story7.problems.length}`);
 
-    /* ── D14 · Review after a gap ───────────────────────────────────────── */
     await dueAgo(i1.id, 14);
     const d14 = await generateReviewQueue(uid, 10);
     check("D14 item resurfaces after gap", d14.some((q) => q.retrievalItemId === i1.id));
     await submitRetentionReview(uid, i1.id, "production", "As a result, nothing changed.");
     log("14", "gap review done");
 
-    /* ── D21 · Retention/transfer pressure ──────────────────────────────── */
     await dueAgo(i2.id, 21);
     await submitRetentionReview(uid, i2.id, "production", "Teachers play a crucial role.");
     const [i2b] = await db.select().from(retrievalItems).where(eq(retrievalItems.id, i2.id));
@@ -120,7 +110,6 @@ async function main() {
       ["recognition", "retrieval", "usage", "transfer", "retention"].includes(i2b.learningState?.state ?? "exposure"), i2b.learningState?.state);
     log("21", `i2 state=${i2b.learningState?.state}`);
 
-    /* ── D30 · Progress + readiness close the loop ──────────────────────── */
     const story30 = await buildLearningStory(uid);
     const readiness = await buildReadiness(uid, "ielts");
     const hist = (await db.select().from(reviewHistory).where(eq(reviewHistory.userId, uid))).length;

@@ -12,12 +12,6 @@ import { AiNudge } from "@/components/ai-nudge";
 import { CHUNK_DETECT } from "@/lib/chunk-detect";
 import type { ParaphraseFeedback, WritingFeedback } from "@/lib/types";
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   WRITING LAB V2 — a real writing environment first.
-   Task → Plan → Write → Feedback → Rewrite → Transfer.
-   The Retrieval Engine is a quiet assistant (suggest, never force):
-   focus expressions are offered, usage is detected, absence is never failure.
-   ═══════════════════════════════════════════════════════════════════════════ */
 
 type TaskType = "task2" | "task1" | "free" | "paraphrase";
 type Stage = "task" | "plan" | "write" | "feedback" | "rewrite" | "transfer";
@@ -50,7 +44,6 @@ const TYPE_TITLE: Record<Exclude<TaskType, "paraphrase">, { en: string; zh: stri
   free: { en: "Free Writing", zh: "自由写作", words: 0 },
 };
 
-/* Task-type guidance shown in "Understand the task" — static, honest, per type */
 const TYPE_GUIDE: Record<Exclude<TaskType, "paraphrase">, { en: string[]; zh: string[] }> = {
   task2: {
     en: [
@@ -90,9 +83,6 @@ const TYPE_GUIDE: Record<Exclude<TaskType, "paraphrase">, { en: string[]; zh: st
   },
 };
 
-/* ── Instant local first-pass (zero-latency, no AI) ─────────────────────────
- * Real signals computed the moment the learner submits; the examiner's deep
- * feedback lands later on top of them. */
 interface InstantCheck {
   words: number;
   target: number;
@@ -128,7 +118,6 @@ export function WritingLab({
 }) {
   const [taskType, setTaskType] = useState<TaskType>("task2");
   const [stage, setStage] = useState<Stage>("task");
-  // session timer — IELTS gives Task 2 forty minutes; awareness beats panic
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     const t = setInterval(() => setSeconds((s) => s + 1), 1000);
@@ -160,7 +149,6 @@ export function WritingLab({
       <LabHeader />
       <TypeSelector taskType={taskType} onChange={switchType} />
 
-      {/* sticky stage journey + session timer (same session-bar pattern as Reading) */}
       <div className="sticky top-14 z-20 -mx-4 mb-6 mt-6 flex items-center gap-3 overflow-x-auto border-b border-line bg-bg px-4 py-2.5 sm:-mx-7 sm:px-7">
         <div className="flex min-w-max items-center">
           {STAGES.map((s, i) => {
@@ -218,7 +206,6 @@ export function WritingLab({
   );
 }
 
-/* ── Header + type selector ────────────────────────────────────────────────── */
 
 function LabHeader() {
   return (
@@ -255,9 +242,6 @@ function TypeSelector({ taskType, onChange }: { taskType: TaskType; onChange: (t
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Essay flow — Task → Plan → Write → Feedback → Rewrite → Transfer
-   ═══════════════════════════════════════════════════════════════════════════ */
 
 interface Plan {
   position: string;
@@ -320,12 +304,9 @@ function EssayFlow({
     setStage("task");
   };
 
-  /* submit original or rewrite — same endpoint, engines untouched */
   const submit = async (isRewrite: boolean, overridePrompt?: string, overrideText?: string) => {
     const content = (overrideText ?? (isRewrite ? rewriteText : text)).trim();
     if (!content || busy) return;
-    // zero-latency local first-pass — real signals the learner sees the moment
-    // they submit, while the examiner reads (CHUNK_DETECT + counts, no AI)
     setInstant(computeInstant(content, focusChunks.map((c) => c.text), targetWords));
     setSubmissionFailed(false);
     setBusy(true);
@@ -346,7 +327,6 @@ function EssayFlow({
       const data = await res.json();
       if (!res.ok || !data.feedback) throw new Error("Writing request failed");
       if (overridePrompt !== undefined) {
-        // transfer submission — we only need the detection result, not a new stage
         setTransferUsed((data.usedChunkTexts ?? []) as string[]);
         return;
       }
@@ -365,11 +345,9 @@ function EssayFlow({
     }
   };
 
-  /* transfer task: a different-but-related context, deterministically rotated */
   const transferPool = tasks.filter((t) => t.id !== task?.id && t.taskType !== "general");
   const transferTask = transferPool[(pool.findIndex((t) => t.id === (taskId || pool[0]?.id)) + 1) % Math.max(transferPool.length, 1)] ?? transferPool[0];
 
-  /* ── STAGE: TASK ──────────────────────────────────────────────────────── */
   if (stage === "task") {
     const guide = TYPE_GUIDE[taskType];
     return (
@@ -426,7 +404,6 @@ function EssayFlow({
     );
   }
 
-  /* ── STAGE: PLAN ──────────────────────────────────────────────────────── */
   if (stage === "plan") {
     const fields: { key: keyof Plan; en: string; zh: string; ph: string }[] = [
       { key: "position", en: "Your position", zh: "你的立场", ph: "e.g. I largely agree — with one caveat" },
@@ -470,7 +447,6 @@ function EssayFlow({
     );
   }
 
-  /* ── STAGE: WRITE — the editor is the page ────────────────────────────── */
   if (stage === "write") {
     return (
       <div className="enter mt-12">
@@ -552,7 +528,6 @@ function EssayFlow({
     );
   }
 
-  /* ── STAGE: FEEDBACK — diagnosis, strategy vs language ────────────────── */
   if (stage === "feedback" && feedback) {
     return (
       <div className="enter mt-12 max-w-3xl">
@@ -563,7 +538,6 @@ function EssayFlow({
           {feedback.isMock && <MockBadge />}
         </div>
 
-        {/* band row — present, not dominant */}
         <div className="mt-6 flex flex-wrap items-end gap-x-8 gap-y-3">
           <div>
             <p className="t-caption"><T en="Band estimate" zh="预估分数" /></p>
@@ -586,7 +560,7 @@ function EssayFlow({
 
         <p className="mt-6 text-[14px] leading-relaxed text-ink-2">{feedback.summary}</p>
 
-        {/* IELTS Strategy — exam-craft problems, not language */
+        {
         feedback.abilityDiagnosis.length > 0 && (
           <section className="mt-10">
             <p className="t-section">
@@ -603,7 +577,7 @@ function EssayFlow({
           </section>
         )}
 
-        {/* Language problems — sentence level */
+        {
         feedback.rewriteTasks && feedback.rewriteTasks.length > 0 && (
           <section className="mt-10">
             <p className="t-section">
@@ -637,12 +611,10 @@ function EssayFlow({
     );
   }
 
-  /* ── STAGE: REWRITE — user fixes it themselves ────────────────────────── */
   if (stage === "rewrite" && feedback) {
     const addressed = feedback.rewriteTasks?.filter((t) => (rewriteAnswers[t.id] ?? "").trim()).length ?? 0;
     const flagged = feedback.rewriteTasks?.length ?? 0;
 
-    /* after re-evaluation: Before / After */
     if (finalFeedback) {
       const dims: [string, string, number, number][] = [
         ["Task", "回应", feedback.ielts.taskResponse ?? 0, finalFeedback.ielts.taskResponse ?? 0],
@@ -696,7 +668,6 @@ function EssayFlow({
             </ul>
           </section>
 
-          {/* valuable expressions from the essay — opt-in, never auto-banked */}
           {(finalFeedback.acquisition?.reusedExpressions ?? []).length > 0 && (
             <section className="mt-10">
               <p className="t-section">
@@ -742,7 +713,6 @@ function EssayFlow({
       );
     }
 
-    /* rewriting view: original for reference + your rewrite + fix list */
     return (
       <div className="enter mt-12">
         <h2 className="text-[20px] font-semibold tracking-[-0.015em] text-ink">
@@ -848,7 +818,6 @@ function EssayFlow({
     );
   }
 
-  /* ── STAGE: TRANSFER — prove it travels ──────────────────────────────── */
   if (stage === "transfer") {
     const instruction =
       focusChunks.length > 0
@@ -947,9 +916,7 @@ function EssayFlow({
   return null;
 }
 
-/* ── Helpers ──────────────────────────────────────────────────────────────── */
 
-/** Quiet focus strip — suggest, never force. No strength numbers, no engine talk. */
 function FocusStrip({ chunks }: { chunks: TargetChunk[] }) {
   return (
     <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[12.5px] text-ink-3">
@@ -968,7 +935,6 @@ function FocusStrip({ chunks }: { chunks: TargetChunk[] }) {
   );
 }
 
-/** Collapsed plan reference while writing */
 function PlanRecall({ plan }: { plan: Plan }) {
   const [open, setOpen] = useState(false);
   const hasPlan = plan.position || plan.idea1 || plan.idea2 || plan.examples;
@@ -991,7 +957,6 @@ function PlanRecall({ plan }: { plan: Plan }) {
   );
 }
 
-/** Quiet count-up timer — optional, dismissible */
 function WriteTimer() {
   const [seconds, setSeconds] = useState(0);
   const [visible, setVisible] = useState(true);
@@ -1021,7 +986,6 @@ function WriteTimer() {
   );
 }
 
-/* ── Paraphrase panel (task type: Paraphrase) ─────────────────────────────── */
 
 function ParaphrasePanel({ items }: { items: { id: string; source: string; sourceZh: string }[] }) {
   const [itemId, setItemId] = useState(items[0]?.id ?? "");

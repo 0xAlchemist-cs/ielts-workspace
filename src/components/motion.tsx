@@ -3,9 +3,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { T } from "@/components/i18n";
 
-/* ── ElapsedWait — honest seconds counter for deep-AI waits ─────────────────
- * Live AI calls run 40–180 s; a silently pulsing skeleton reads as "broken".
- * Mounting this starts the clock, so it must render only while waiting. */
 export function ElapsedWait({ en, zh }: { en: string; zh: string }) {
   const [s, setS] = useState(0);
   useEffect(() => {
@@ -108,9 +105,6 @@ export function Drawer({
   );
 }
 
-/* ── Toast — Sonner-style ───────────────────────────────────────────────────
- * Enter from the bottom edge along its own axis; interruptible transition
- * (not keyframes); auto-dismiss with hover pause kept simple for MVP. */
 
 let toastId = 0;
 type Toast = { id: number; message: string; tone: "default" | "success" | "warn" };
@@ -153,7 +147,6 @@ export function Toaster() {
   );
 }
 
-/* ── Segmented control — iOS style ────────────────────────────────────────── */
 
 export function Segmented<T extends string | number>({
   options,
@@ -190,7 +183,6 @@ export function Segmented<T extends string | number>({
   );
 }
 
-/* ── Fold — smooth expand/collapse for lab sections ───────────────────────── */
 
 export function Fold({
   title,

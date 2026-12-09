@@ -20,7 +20,7 @@ export async function takeDailySnapshot(ref: LearnerRef, measuredProfile?: FullL
 
   const [reviewRows, chunkRows, vocabRows, errorRows, eventRows] =
     await Promise.all([
-      L.reviews(now - DAY + 1), // the last 24 h
+      L.reviews(now - DAY + 1),
       L.chunks(),
       L.vocab(),
       L.errors(),
@@ -30,7 +30,6 @@ export async function takeDailySnapshot(ref: LearnerRef, measuredProfile?: FullL
 
   const activeChunks = chunkRows.filter((c) => c.activatedAt !== null).length;
   const activeVocab = vocabRows.filter((v) => v.status === "active").length;
-  // "live" mistakes: everything not yet resolved
   const recurringErrors = errorRows.filter((e) => e.status !== "resolved" && e.occurrenceCount >= 2).length;
   const meaningfulEvents = todayEvents.filter((e) =>
     ["retrieval_success", "generation_pass", "context_transfer", "speaking_use", "ielts_use"].includes(e.type)
@@ -56,16 +55,12 @@ export async function takeDailySnapshot(ref: LearnerRef, measuredProfile?: FullL
     activeChunks,
     activeVocab,
     recurringErrors,
-    studyMinutes: 0, // computed from session duration, approximate
+    studyMinutes: 0,
     meaningfulEvents,
     estimatedIelts: null,
     bottleneck: fullProfile.weakestLink?.subSkill ?? null,
   };
 
-  // "before" = the newest snapshot up to and including today — today's own
-  // earlier version when the mission already took one. Read BEFORE the
-  // upsert, so a second pass reports only what changed since that pass, never
-  // the whole day twice.
   const [before] = await db
     .select()
     .from(learningSnapshots)
@@ -73,7 +68,6 @@ export async function takeDailySnapshot(ref: LearnerRef, measuredProfile?: FullL
     .orderBy(desc(learningSnapshots.date))
     .limit(1);
 
-  // Store (upsert by date)
   await db
     .insert(learningSnapshots)
     .values({ userId, date: snapshot.date, snapshot })
@@ -82,7 +76,6 @@ export async function takeDailySnapshot(ref: LearnerRef, measuredProfile?: FullL
       set: { snapshot },
     });
 
-  // Record progress events (compare with what the learner looked like before)
   if (before?.snapshot.measured) {
     await recordProgressDeltas(userId, before.snapshot, snapshot);
   }
@@ -90,7 +83,6 @@ export async function takeDailySnapshot(ref: LearnerRef, measuredProfile?: FullL
   return snapshot;
 }
 
-/** Record metric changes with attribution evidence. */
 async function recordProgressDeltas(userId: number, prev: LearningSnapshot, curr: LearningSnapshot): Promise<void> {
   const metrics: { key: keyof LearningSnapshot; label: string; reason: string }[] = [
     { key: "listening", label: "Listening", reason: "Accuracy on graded listening practice" },
@@ -106,7 +98,7 @@ async function recordProgressDeltas(userId: number, prev: LearningSnapshot, curr
     const prevVal = prev[m.key];
     const currVal = curr[m.key];
     if (typeof prevVal !== "number" || typeof currVal !== "number") continue;
-    if (Math.abs(currVal - prevVal) < 1) continue; // skip noise
+    if (Math.abs(currVal - prevVal) < 1) continue;
 
     await db.insert(progressEvents).values({
       userId,
@@ -150,7 +142,6 @@ function daysBefore(snapshots: LearningSnapshot[], days: number): { snap: Learni
   return { snap: snapshots[0]!, spans: false };
 }
 
-/** Get trajectory: skill trends with direction and attribution. */
 export async function getTrajectory(userId: number, days: 7 | 30 | 90 | 365 = 30): Promise<TrajectoryView> {
   const since = todayKey(new Date(Date.now() - days * DAY));
   const rows = await db
@@ -168,7 +159,6 @@ export async function getTrajectory(userId: number, days: 7 | 30 | 90 | 365 = 30
   const week = daysBefore(snapshots, 7);
   const month = daysBefore(snapshots, 30);
 
-  // Fetch attribution evidence from progress_events
   const events = await db
     .select()
     .from(progressEvents)
@@ -191,7 +181,6 @@ export async function getTrajectory(userId: number, days: 7 | 30 | 90 | 365 = 30
     return { key, label, current, trend7, trend30, direction, attribution };
   });
 
-  // ── Over one real fortnight: plateau (|Δ| ≤ 2) or acceleration (Δ ≥ +8) ──
   const plateau: TrajectoryView["plateau"] = [];
   const acceleration: TrajectoryView["acceleration"] = [];
   const fortnight = daysBefore(snapshots, 14);

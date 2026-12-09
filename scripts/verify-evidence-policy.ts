@@ -53,9 +53,7 @@ async function main() {
   const uid = u.id;
   await db.insert(learningProfiles).values({ userId: uid });
 
-  // one real graded attempt + one offline-fallback attempt (isMock at the
   // TOP LEVEL of feedback, pseudo-band in ieltsScores) — the exact shapes
-  // the routes persist
   await db.insert(speakingAttempts).values({
     userId: uid, prompt: "p", transcript: "t",
     feedback: { overallEstimate: 7.0, isMock: false, summary: "live" },
@@ -67,7 +65,6 @@ async function main() {
     ieltsScores: { fluency: 5.5, grammar: 5.5, lexical: 5.5 }, usedChunkIds: [], round: 1,
   });
 
-  /* ── E2 · every band consumer agrees (conflict-of-sources red test) ── */
   const { buildProgressCharts: firstCharts } = await import("../src/server/services/progress-charts");
   const speakingTrend = (await firstCharts(uid, "ielts")).trend?.find((s) => s.skill === "speaking");
   check("E2: the Progress trend includes the real speaking band and no mock band",

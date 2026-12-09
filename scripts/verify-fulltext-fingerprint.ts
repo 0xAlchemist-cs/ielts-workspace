@@ -44,7 +44,6 @@ function check(name: string, ok: boolean, detail = "") {
   }
   console.log(`${ok ? "✓ PASS" : "✗ FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
 }
-// ≥ 2000 normalized chars shared, then diverging endings
 const sharedPrefix = ("The history of urban planning reveals a persistent tension. ".repeat(60)).slice(0, 2400);
 const articleA = sharedPrefix + " In conclusion, cities must prioritize green space above all else.";
 const articleB = sharedPrefix + " In conclusion, public transport remains the decisive factor.";
@@ -62,7 +61,6 @@ async function main() {
   await db.insert(learningProfiles).values({ userId: uid });
   await db.insert(appConfig).values({ key: "activeExam", value: "ielts" });
 
-  /* ── F1 · same 2000-char prefix, different endings → both live ── */
   const a = await importContentAction({ text: articleA, title: "Prefix article A" });
   const b = await importContentAction({ text: articleB, title: "Prefix article B" });
   check("F1: first import created content", a.ok === true && a.duplicate !== true, JSON.stringify(a).slice(0, 80));
@@ -72,13 +70,11 @@ async function main() {
   const bodies = rowsA.filter((c) => c.body.includes("In conclusion"));
   check("F1: both distinct bodies exist in the library", bodies.length === 2, `rows=${bodies.length}`);
 
-  /* ── F2 · whitespace/case variants of the SAME text still dedupe ── */
   const messy = articleA.toUpperCase().replace(/ /g, "   \n\t ") + "  ";
   const c = await importContentAction({ text: messy, title: "Same text, messy" });
   check("F2: case/whitespace variant resolves to the original (duplicate)",
     c.ok === true && c.duplicate === true && c.id === a.id, `dup=${(c as { duplicate?: boolean }).duplicate} id=${(c as { id?: number }).id}`);
 
-  /* ── F3 · identical text in ANOTHER exam's corpus is not a duplicate ── */
   const [u4] = await db.insert(users).values({ name: "__fingerprint_cet__", examProfile: "cet4" }).returning({ id: users.id });
   await db.insert(learningProfiles).values({ userId: u4.id });
   await db.update(appConfig).set({ value: "cet4" }).where(eq(appConfig.key, "activeExam"));
@@ -88,7 +84,6 @@ async function main() {
     d.ok === true && d.duplicate !== true && cetRows.length === 1, `ok=${d.ok} cetRows=${cetRows.length}`);
   await db.update(appConfig).set({ value: "ielts" }).where(eq(appConfig.key, "activeExam"));
 
-  /* ── F4 · file import dedupes by text fingerprint (and repeat import) ── */
   const fileBody = ("Renewable energy policy differs sharply across regions. ".repeat(80)) +
     " Solar leads in one region; wind dominates another.";
   const mkTxt = (text: string, name: string) => ({ fileName: name, buf: Buffer.from(text, "utf-8") });
@@ -98,8 +93,6 @@ async function main() {
   check("F4: re-import of the same text is a duplicate pointing at the content",
     f2.ok === true && f2.status === "duplicate" && f2.contentId === f1.contentId, `status=${f2.status}`);
 
-  /* ── F5 · ownership: deleting imports never removes referenced content ── */
-  // paste-created content + a file import that merely REFERENCES it
   const pasted = await importContentAction({
     text: ("Language transfer research shows remarkable patterns. ".repeat(90)) + " Conclusion follows here.",
     title: "Pasted original",
@@ -116,14 +109,9 @@ async function main() {
   check("F5: import-CREATED contents were removed by the same delete",
     !importedOnes.some((c) => c.body === fileBody));
 
-  /* ── F6 · legacy-prefix rows still dedupe (dual-read) ──
-   * A row written before the fix carries the OLD fingerprint (hash of the
-   * first 2000 normalized chars). Re-importing that exact text must still
-   * resolve to the legacy row. */
   const legacyBody = (" Maritime trade shaped the modern economy in countless ways. ".repeat(80)) +
     " The final chapter discusses containerization.";
-  const legacyFp = contentFingerprint(legacyBody); // = new full-text hash after the fix
-  // emulate the pre-fix writer: hash only the first 2000 normalized chars
+  const legacyFp = contentFingerprint(legacyBody);
   const { createHash } = await import("node:crypto");
   const legacyPrefixHash = createHash("sha256")
     .update(legacyBody.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 2000))
@@ -137,13 +125,11 @@ async function main() {
   check("F6: re-import of a legacy-fingerprint row resolves to it (dual-read)",
     g.ok === true && g.duplicate === true && g.id === legacyRow.id,
     `ok=${g.ok} dup=${(g as { duplicate?: boolean }).duplicate} id=${(g as { id?: number }).id} want=${legacyRow.id}`);
-  // and a same-prefix-different-ending variant must NOT match the legacy row
   const legacyVariant = legacyBody.slice(0, 2200) + " A different ending entirely.";
   const h = await importContentAction({ text: legacyVariant, title: "Prefix variant of legacy" });
   check("F6: prefix variant of a legacy row is NOT swallowed by it",
     h.ok === true && h.duplicate !== true && h.id !== legacyRow.id, `dup=${(h as { duplicate?: boolean }).duplicate}`);
 
-  /* ── F7 · same-prefix pair never shares a fingerprint value ── */
   const fpA = contentFingerprint(articleA);
   const fpB = contentFingerprint(articleB);
   check("F7: distinct endings produce distinct full-text fingerprints", fpA !== fpB);

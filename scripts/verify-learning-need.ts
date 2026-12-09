@@ -1,15 +1,9 @@
-/** V10.1 Issue 1 — controlled experiment: does LEARNING NEED change article
- * ranking for same-CEFR learners? Isolated temp users + self-built candidate
- * contents; surgical cleanup; never touches real learner data or seed corpus.
- * Run: npm run test:need */
 import { eq, inArray } from "drizzle-orm";
 import { db } from "../src/db";
 import { chunks as chunksT, contents as contentsT, errors as errorsT, learningProfiles, retrievalItems, users } from "../src/db/schema";
 import { selectNextContent } from "../src/server/services/content-selection";
 import { ensureRetrievalItem } from "../src/server/services/retrieval";
-import { pinActiveExam } from "./pin-exam";
 
-const restoreExamFn: (() => Promise<void>) | null = null;
 
 let pass = 0, fail = 0;
 function check(name: string, cond: boolean, extra = "") {
@@ -17,7 +11,6 @@ function check(name: string, cond: boolean, extra = "") {
   else { fail++; console.error(`  ✗ ${name} ${extra}`); }
 }
 
-/* candidate bodies — matched length family, all B1-compatible, distinct signal */
 const REASON_BODY = `Why people change careers. The reason is rarely money alone. Many switch because daily routines stop feeling meaningful. That's why engineers become teachers: they want visible impact. As a result of long commutes, office workers reshape their days. Due to remote work, boundaries blur; therefore people reconsider what they want. The explanation often lies in family. Since priorities shift after thirty, choices follow. Consequently, planning beats drifting: knowing why you act makes the next step easier. In other words, motivation survives when the purpose is clear.`;
 
 const COMPARISON_BODY = `Two cities, two rhythms. Compared with London, Lisbon feels slower, whereas rents are far lower. On the one hand, big cities offer density; on the other hand, they cost calm. Similarly, Berlin and Madrid balance price and light differently. In contrast to Tokyo's silence, Seoul's cafes hum. The more options a city offers, the harder choosing becomes. Both places reward patience, though neither is cheaper than it looks. While salaries differ, the trade is time. Unlike vague dreams, a short list makes deciding simpler.`;
@@ -48,7 +41,6 @@ async function mkWeakChunk(userId: number, text: string): Promise<void> {
     examples: [`${text} — example sentence.`],
   }).returning();
   await ensureRetrievalItem(userId, "chunk", c.id);
-  // push the ladder to mid-flight (retrieval) → counts as a live weak item
   await db.update(retrievalItems)
     .set({ learningState: { state: "retrieval", achievedAt: { exposure: 1, understanding: 1, recognition: 1, retrieval: 1 }, contexts: ["reading"], productionHits: 1, productionMisses: 0, contextualHits: 0, contextualMisses: 0 } })
     .where(eq(retrievalItems.itemId, c.id));
@@ -62,7 +54,6 @@ async function mkRecurringError(userId: number, wrong: string, correct: string):
   await ensureRetrievalItem(userId, "error", e.id);
 }
 
-/** full ranking of a candidate set via successive exclusion (deterministic) */
 async function rank(userId: number, ids: number[]): Promise<{ id: number; title: string; score: number; reason: string; reasonHuman: string }[]> {
   const out: { id: number; title: string; score: number; reason: string; reasonHuman: string }[] = [];
   let exclude: number[] = [];
@@ -97,7 +88,6 @@ async function main() {
     const cArticle = await mkContent("Rules of a Small Library", "B1", ARTICLE_BODY);
     contentIds.push(cReason, cCompare, cNeutral, cPrep, cArticle);
 
-    // ── Experiment A: same CEFR, different weak chunks ──────────────────────
     const la = await mkUser("__need_A__", "B1");
     const lb = await mkUser("__need_B__", "B1");
     userIds.push(la, lb);
@@ -124,12 +114,11 @@ async function main() {
     check("A vs B: preference flips with the weakness", A_reasonAdv > A_compareAdv && B_compareAdv > B_reasonAdv,
       `A: reason+${A_reasonAdv.toFixed(3)} compare+${A_compareAdv.toFixed(3)}; B: reason+${B_reasonAdv.toFixed(3)} compare+${B_compareAdv.toFixed(3)}`);
 
-    // ── Experiment B: same CEFR, different recurring error ──────────────────
     const le1 = await mkUser("__need_E1__", "B1");
     const le2 = await mkUser("__need_E2__", "B1");
     userIds.push(le1, le2);
-    await mkRecurringError(le1, "arrive to", "arrive at"); // preposition pattern → PREP_BODY is dense with "at the station / at the number"
-    await mkRecurringError(le2, "a information", "the information"); // article pattern → ARTICLE_BODY is article-dense
+    await mkRecurringError(le1, "arrive to", "arrive at");
+    await mkRecurringError(le2, "a information", "the information");
     const rankE1 = await rank(le1, [cPrep, cArticle, cNeutral]);
     const rankE2 = await rank(le2, [cPrep, cArticle, cNeutral]);
     console.log("\nExperiment B — preposition-error learner:", rankE1.map((r) => `${r.title}=${r.score}`).join(" > "));
@@ -139,7 +128,6 @@ async function main() {
     check("B: error relevance moves the ranking", (rankE1[0]?.id === cPrep || e1prepAdv > 0) && (rankE2[0]?.id === cArticle || e2artAdv > 0),
       `prep-learner prep-vs-article ${e1prepAdv.toFixed(3)}; article-learner article-vs-prep ${e2artAdv.toFixed(3)}`);
 
-    // ── Experiment C: level + need together ─────────────────────────────────
     const cA2un = await mkContent("Simple Daily List A2", "A2", `I get up. I eat bread. I drink tea. The bus comes. ${NEUTRAL_BODY}`);
     const cB1un = cNeutral;
     const cB1rel = cReason;
@@ -154,7 +142,6 @@ async function main() {
     check("C: B1-relevant beats B1-unrelated", scoreOf(rankC, cB1rel) > scoreOf(rankC, cB1un));
     check("C: ±1-level relevant stays usable (not buried, not auto-win)", scoreOf(rankC, cB2rel) > scoreOf(rankC, cA2un) && scoreOf(rankC, cC1rel) < scoreOf(rankC, cB1rel));
 
-    // ── Experiment D (strongest control): remove the need ───────────────────
     const before = scoreOf(await rank(la, poolABC), cReason) - scoreOf(await rank(la, poolABC), cNeutral);
     await db.delete(retrievalItems).where(eq(retrievalItems.userId, la));
     await db.delete(chunksT).where(eq(chunksT.userId, la));

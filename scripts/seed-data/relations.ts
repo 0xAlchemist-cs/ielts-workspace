@@ -1,6 +1,3 @@
-/** Corpus vocabulary entries for the Lexical Network demo (userId = null in DB),
- * plus relation edges. Chunk relations are keyed by chunk text and resolved to
- * ids at seed time. */
 
 export interface SeedCorpusWord {
   headword: string;
@@ -24,8 +21,8 @@ export const corpusWords: SeedCorpusWord[] = [
 ];
 
 export interface SeedWordRelation {
-  from: string; // headword
-  to: string; // headword
+  from: string;
+  to: string;
   relation: "synonym" | "contrast" | "derivative" | "collocation" | "related";
   note: string;
 }
@@ -41,8 +38,8 @@ export const wordRelations: SeedWordRelation[] = [
 ];
 
 export interface SeedChunkRelation {
-  from: string; // chunk text
-  to: string; // chunk text
+  from: string;
+  to: string;
   relation: "synonym" | "contrast" | "related";
   note: string;
 }

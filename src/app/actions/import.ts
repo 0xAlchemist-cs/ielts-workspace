@@ -1,7 +1,5 @@
 "use server";
 
-/* ── Content import (paste/URL) + difficulty assessment ── split from src/app/actions.ts (step-11); the original
- *  module re-exports these unchanged — UI call sites keep working. */
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
@@ -31,13 +29,11 @@ function extractReadable(html: string): { title: string; text: string } {
     .replace(/[ \t]+/g, " ")
     .replace(/\n\s*\n\s*\n+/g, "\n\n")
     .trim();
-  // rebuild paragraph breaks on sentence boundaries (crude but effective)
   body = body.replace(/(?<=[.!?])\s{2,}/g, "\n\n");
   const title = titleMatch?.[1]?.trim().slice(0, 120) ?? "";
   return { title, text: body };
 }
 
-// ── Immersion level (topbar quick switch) ──────────────────────────────────
 
 export async function assessDifficultyAction(text: string): Promise<{
   cefr: string;
@@ -49,7 +45,6 @@ export async function assessDifficultyAction(text: string): Promise<{
   const sents = splitSentences(trimmed.replace(/\n+/g, "\n\n"));
   const words = tokenizeWords(trimmed);
 
-  // Rank-based scoring over CONTENT words only (function words drag the mean down).
   const content = contentTokens(trimmed);
   const uniqueLower = [...new Set(content.map((w) => w))];
   const ranks = wordRanksFor(uniqueLower);
@@ -88,8 +83,6 @@ export async function importContentAction(input: {
 
   if (!body && input.url?.trim()) {
     // SSRF-safe fetch: the strong guard (hostname + DNS resolution) validates
-    // the URL AND every redirect hop; redirects are followed manually, never
-    // by the fetch runtime (which would skip the guard).
     const res = await fetchPublicPage(input.url, {
       headers: { "User-Agent": "Mozilla/5.0 (compatible; IELTSWorkspace/1.0)" },
     });
@@ -134,7 +127,6 @@ export async function importContentAction(input: {
     return result;
   }, { behavior: "immediate" });
 
-  // tolerate direct (non-request) invocation from scripts
   try {
     revalidatePath("/library");
     revalidatePath("/");
@@ -143,5 +135,3 @@ export async function importContentAction(input: {
   }
   return { ok: true, id: material.id, contentType: material.type, ...(!material.created && { duplicate: true }) };
 }
-
-// ── Bank operations ────────────────────────────────────────────────────────

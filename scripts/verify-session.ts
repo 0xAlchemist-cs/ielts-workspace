@@ -1,6 +1,3 @@
-/** V13.1 Learning Session verification — planner→session conversion, activity
- * sequence, completion tracking, resume, exam isolation. Service-level with
- * temp users. Run: npm run test:session */
 import { eq } from "drizzle-orm";
 import { db } from "../src/db";
 import { chunks as chunksT, dailyMissions, errors as errorsT, learningProfiles, retrievalItems, users } from "../src/db/schema";
@@ -46,7 +43,6 @@ function contentIdOf(plan: MissionPlan, step: StepKey): number | undefined {
   return s?.contentId;
 }
 
-/** Mirror of the /session page's buildActivities — the testable contract. */
 function buildSequence(plan: MissionPlan): StepKey[] {
   const acts: StepKey[] = [];
   const lite = !!plan.lite;
@@ -64,7 +60,6 @@ async function main() {
   const originalExam = await getActiveExam();
   const uids: number[] = [];
   try {
-    // ── 1 · Session created from mission (IELTS) ──────────────────────────
     await setActiveExam("ielts");
     const u1 = await mkUser("__session_a__", "ielts");
     uids.push(u1);
@@ -74,7 +69,6 @@ async function main() {
     check("IELTS session has activities from planner", seq1.length >= 1, JSON.stringify(seq1));
     check("IELTS session includes retrieval (core activity)", seq1.includes("retrieval"));
 
-    // ── 1b · V13.2: selection labels travel with the plan (rendered on /session)
     if (plan1.reading.contentId) {
       check(
         "mission stores why-this line for reading",
@@ -91,7 +85,6 @@ async function main() {
       check("no reading content → labels absent gracefully", true);
     }
 
-    // ── 2 · Completion advances the sequence ──────────────────────────────
     const first1 = seq1[0];
     await markStepDone(u1, first1);
     const m1b = await getTodayMission(u1);
@@ -100,7 +93,6 @@ async function main() {
     check("first activity marked done", statusOf(plan1b, first1) === "done");
     check("completed activity removed from remaining sequence", !buildSequence(plan1b).includes(first1));
 
-    // ── 3 · Resume: partial completion preserved ──────────────────────────
     const remaining1 = buildSequence(plan1b);
     if (remaining1.length > 0) {
       await markStepDone(u1, remaining1[0]);
@@ -115,7 +107,6 @@ async function main() {
       check("resume shows only remaining (none left)", true);
     }
 
-    // ── 4 · All-done detection ────────────────────────────────────────────
     for (const step of STEP_KEYS) {
       const m = await getTodayMission(u1);
       if (!m) break;
@@ -125,12 +116,10 @@ async function main() {
     const m1d = await getTodayMission(u1);
     check("all-done session marked completed", m1d?.status === "completed");
 
-    // ── 5 · Idempotent: marking done again doesn't break ─────────────────
-    await markStepDone(u1, "retrieval"); // already done
+    await markStepDone(u1, "retrieval");
     const m1e = await getTodayMission(u1);
     check("duplicate mark-done is safe (still completed)", m1e?.status === "completed");
 
-    // ── 6 · Exam isolation ────────────────────────────────────────────────
     await setActiveExam("cet4");
     const u4 = await mkUser("__session_c4__", "cet4");
     uids.push(u4);
@@ -140,7 +129,6 @@ async function main() {
     const rd4 = await buildReadiness(u4, "cet4");
     check("CET-4 readiness independent of IELTS session", rd4.skills.every((s) => s.why.en !== undefined));
 
-    // ── 7 · Lite mode strips notice/deep/speaking ────────────────────────
     const litePlan: MissionPlan = {
       ...plan1, lite: true,
       reading: { ...plan1.reading, status: "pending" },
@@ -155,17 +143,14 @@ async function main() {
     check("lite session strips notice/deep/speaking", !liteSeq.includes("notice") && !liteSeq.includes("deep") && !liteSeq.includes("speaking"));
     check("lite session keeps reading+retrieval", liteSeq.includes("reading") && liteSeq.includes("retrieval"));
 
-    // ── 8 · Planner reacts next cycle (existing V10 mechanism) ────────────
     await setActiveExam("ielts");
     check("planner adapts next cycle (existing V10 mechanism)", m1d?.status === "completed");
 
-    // ── 9 · V16 hardening: cold start + stable totals + dirty-pair gate ────
     const u9 = await mkUser("__session_v16__", "ielts");
     uids.push(u9);
     const m9 = await generateTodayMission(u9);
     const p9 = m9.plan as MissionPlan;
     const s9 = await buildSessionPlan(p9, "ielts", u9);
-    // empty bank → NOTICE deep-links to Discover, USE-IT gated, finish blocked
     const notice9 = s9.activities.find((a) => a.key === "notice");
     const deep9 = s9.activities.find((a) => a.key === "deep");
     const materialTitles = s9.activities.filter((activity) => activity.key === "reading" || activity.key === "listening");
@@ -174,23 +159,17 @@ async function main() {
     check("cold start (empty bank): NOTICE routes to Discover", !!notice9 && notice9.href === "/chunks?tab=discover" && notice9.requiresItem === true, JSON.stringify(notice9?.href));
     check("cold start: USE-IT flagged requiresItem", !!deep9 && deep9.requiresItem === true);
     check("cold start: hasItems=false reported", s9.hasItems === false);
-    // save one real chunk → cold-start routing lifts (real state, not fake evidence)
-    const [c9] = await db.insert(chunksT).values({ userId: u9, text: "cold start end up doing", pattern: "p", meaningEn: "p", meaningZh: "p" }).returning();
+    await db.insert(chunksT).values({ userId: u9, text: "cold start end up doing", pattern: "p", meaningEn: "p", meaningZh: "p" });
     const s9b = await buildSessionPlan(p9, "ielts", u9);
     const notice9b = s9b.activities.find((a) => a.key === "notice");
     check("after saving one item: NOTICE returns to normal route", !!notice9b && notice9b.href !== "/chunks?tab=discover" && notice9b.requiresItem !== true, notice9b?.href);
     await db.delete(chunksT).where(eq(chunksT.userId, u9));
-    // stable denominator: totals don't shrink when a step completes
     const t0 = s9b.totalCount;
     await markStepDone(u9, s9b.activities[0].key as StepKey);
     const m9b = await getTodayMission(u9);
     const s9c = await buildSessionPlan((m9b?.plan ?? p9) as MissionPlan, "ielts", u9);
     check("stable denominator: total unchanged after a step done", s9c.totalCount === t0, `${t0} → ${s9c.totalCount}`);
-    // Today and session agree by construction (same builder): pendingCount == activities.length
     check("single source: pendingCount == activities.length", s9c.pendingCount === s9c.activities.length);
-    // dirty error pairs are skipped at question generation
-    // (answer-key leakage / list dumps / unrelated phrases — but single-word
-    //  synonym swaps like farming→agriculture still pass)
     const [dirtyErr] = await db.insert(errorsT).values({ userId: u9, category: "grammar", wrongForm: "decoration", correctForm: "essential infrastructure", occurrenceCount: 3 }).returning();
     const [dirtyItem] = await db.insert(retrievalItems).values({ userId: u9, itemType: "error", itemId: dirtyErr.id, dueAt: Date.now() - 1000 }).returning();
     const q9 = await generateReviewQueue(u9, 20);
