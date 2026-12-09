@@ -20,6 +20,7 @@
 
 import { and, desc, eq, gte, type SQLWrapper } from "drizzle-orm";
 import { db, schema } from "@/db";
+import { practiceEvidence } from "@/lib/evidence";
 import type { Chunk, ErrorRow, LearningProfile, RetrievalItem, Vocabulary } from "@/db/schema";
 
 export type ChunkEvent = typeof schema.chunkEvents.$inferSelect;
@@ -55,7 +56,7 @@ export interface Learner {
   /** every content-history row (what was opened, when, how often), id order */
   contentHistory(): Promise<ContentHistoryRow[]>;
   /** review rows with createdAt ≥ sinceMs, oldest first. A wider window
-   *  already loaded is reused, so asking 7 days then 30 days costs one read. */
+   *  already loaded serves narrower windows. */
   reviews(sinceMs: number): Promise<ReviewRow[]>;
   /** the newest `limit` review rows, newest first */
   latestReviews(limit: number): Promise<ReviewRow[]>;
@@ -63,7 +64,7 @@ export interface Learner {
   lastReviewAt(): Promise<number | null>;
   /** the newest ATTEMPT_WINDOW graded attempts of one kind, newest first */
   latestAttempts(kind: AttemptKind): Promise<AttemptRow[]>;
-  latestPractice(): Promise<{ responses: unknown; band: number | null; score: number | null }[]>;
+  recentObjectiveEvidence(): Promise<NonNullable<ReturnType<typeof practiceEvidence>>[]>;
   /** chunks with ≥1 successful retention check across the whole history */
   retainedChunkIds(): Promise<Set<number>>;
 }
@@ -77,16 +78,16 @@ const sinceRows = <T extends { createdAt: number }>(rows: T[], sinceMs: number) 
   rows.filter((r) => r.createdAt >= sinceMs);
 
 /** Production adapter: every loader is one pinned query. */
-export function learner(userId: number): Learner {
+export function learner(userId: number, loadedProfile?: LearningProfile): Learner {
   const mine = (table: { userId: unknown }) => eq(table.userId as unknown as SQLWrapper, userId);
   const once = <T>(load: () => Promise<T>) => {
     let pending: Promise<T> | undefined;
-    return () => (pending ??= load());
+    return () => (pending ??= Promise.resolve(load()));
   };
   const attemptTable = (kind: AttemptKind) =>
     kind === "speaking" ? schema.speakingAttempts : schema.writingAttempts;
 
-  const profile = once(async () =>
+  const profile = once(async () => loadedProfile ??
     (await db.select().from(schema.learningProfiles).where(mine(schema.learningProfiles)).limit(1))[0]);
   const items = once(() =>
     db.select().from(schema.retrievalItems).where(mine(schema.retrievalItems))
@@ -109,9 +110,9 @@ export function learner(userId: number): Learner {
     if (!loaded || sinceMs < loaded.since) {
       loaded = {
         since: sinceMs,
-        rows: db.select().from(schema.reviewHistory)
+        rows: Promise.resolve(db.select().from(schema.reviewHistory)
           .where(and(mine(schema.reviewHistory), gte(schema.reviewHistory.createdAt, sinceMs)))
-          .orderBy(schema.reviewHistory.createdAt, schema.reviewHistory.id),
+          .orderBy(schema.reviewHistory.createdAt, schema.reviewHistory.id)),
       };
     }
     const w = loaded;
@@ -122,8 +123,8 @@ export function learner(userId: number): Learner {
     return (limit: number) => {
       let p = memo.get(limit);
       if (!p) {
-        p = db.select().from(schema.reviewHistory).where(mine(schema.reviewHistory))
-          .orderBy(desc(schema.reviewHistory.createdAt)).limit(limit);
+        p = Promise.resolve(db.select().from(schema.reviewHistory).where(mine(schema.reviewHistory))
+          .orderBy(desc(schema.reviewHistory.createdAt)).limit(limit));
         memo.set(limit, p);
       }
       return p;
@@ -140,17 +141,19 @@ export function learner(userId: number): Learner {
       let p = memo.get(kind);
       if (!p) {
         const t = attemptTable(kind);
-        p = db.select({ feedback: t.feedback, scores: t.ieltsScores, createdAt: t.createdAt })
-          .from(t).where(mine(t)).orderBy(desc(t.createdAt)).limit(ATTEMPT_WINDOW);
+        p = Promise.resolve(db.select({ feedback: t.feedback, scores: t.ieltsScores, createdAt: t.createdAt })
+          .from(t).where(mine(t)).orderBy(desc(t.createdAt)).limit(ATTEMPT_WINDOW));
         memo.set(kind, p);
       }
       return p;
     };
   })();
   const practice = schema.ieltsAttempts;
-  const latestPractice = once(() =>
-    db.select({ responses: practice.responses, band: practice.band, score: practice.score })
-      .from(practice).where(mine(practice)).orderBy(desc(practice.createdAt), desc(practice.id)).limit(30));
+  const recentObjectiveEvidence = once(async () => {
+    const rows = await db.select({ responses: practice.responses, band: practice.band, score: practice.score })
+      .from(practice).where(mine(practice)).orderBy(desc(practice.createdAt), desc(practice.id)).limit(30);
+    return rows.flatMap((row) => practiceEvidence(row) ?? []);
+  });
   const retainedChunkIds = once(async () => {
     const rows = await db
       .select({ itemId: schema.retrievalItems.itemId })
@@ -167,6 +170,6 @@ export function learner(userId: number): Learner {
 
   return {
     userId, profile, items, chunks, vocab, errors, events, listeningMisses, contentHistory,
-    reviews, latestReviews, lastReviewAt, latestAttempts, latestPractice, retainedChunkIds,
+    reviews, latestReviews, lastReviewAt, latestAttempts, recentObjectiveEvidence, retainedChunkIds,
   };
 }

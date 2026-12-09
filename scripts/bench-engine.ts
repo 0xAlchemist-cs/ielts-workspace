@@ -54,7 +54,11 @@ const QUERY_BUDGETS: Record<string, number> = {
   "buildLearningStory": 22,
   "buildGoalPlan": 9,
   "getReviewBalance": 2,
-  "getDashboardStats": 18,
+  "getStudyDayCount": 1,
+  "buildProgressCharts · IELTS": 13,
+  "buildProgressCharts · CET": 12,
+  "Progress · page services (IELTS)": 32,
+  "Profile · page services (IELTS)": 28,
   "selectAdaptiveTask": 18,
   "home · fresh day": 95,
   "home · mission exists": 34,
@@ -297,6 +301,7 @@ const memory = await import("../src/server/services/learning-memory");
 const story = await import("../src/server/services/learning-story");
 const goal = await import("../src/server/services/goal-plan");
 const progress = await import("../src/server/services/progress");
+const charts = await import("../src/server/services/progress-charts");
 const expression = await import("../src/server/services/todays-expression");
 const sessionPlan = await import("../src/server/services/session-plan");
 const ieltsEngine = await import("../src/server/services/ielts-engine");
@@ -308,10 +313,11 @@ const clearMission = async () => {
 };
 // the home page's reads: one Learner shared by every service after the mission exists
 const homeCalls = async () => {
-  const m = await missionSvc.getOrCreateTodayMission(uid);
+  const m = await missionSvc.generateTodayMission(uid);
   const L = learnerSvc.learner(uid);
   await Promise.all([
-    progress.getDashboardStats(L),
+    progress.getStudyDayCount(uid),
+    L.items(),
     progress.getTodayEvidence(uid),
     progress.getReturningToday(uid),
     expression.getTodaysExpression(L),
@@ -346,11 +352,27 @@ rows.push(await measure("buildLearningMemory", () => memory.buildLearningMemory(
 rows.push(await measure("buildLearningStory", () => story.buildLearningStory(uid)));
 rows.push(await measure("buildGoalPlan", () => goal.buildGoalPlan(uid, "ielts")));
 rows.push(await measure("getReviewBalance", () => retention.getReviewBalance(uid)));
-rows.push(await measure("getDashboardStats", () => progress.getDashboardStats(uid)));
+rows.push(await measure("getStudyDayCount", () => progress.getStudyDayCount(uid)));
 rows.push(await measure("selectAdaptiveTask", () => ieltsEngine.selectAdaptiveTask(uid)));
 flush();
 
 console.log("\n── pages (composite) ──");
+rows.push(await measure("buildProgressCharts · IELTS", () => charts.buildProgressCharts(uid, "ielts"), undefined, true));
+rows.push(await measure("buildProgressCharts · CET", () => charts.buildProgressCharts(uid, "cet4")));
+rows.push(await measure("Progress · page services (IELTS)", () => {
+  const L = learnerSvc.learner(uid);
+  return Promise.all([
+    story.buildLearningStory(L), goal.buildGoalPlan(L, "ielts"), charts.buildProgressCharts(L, "ielts"),
+  ]);
+}, undefined, true));
+rows.push(await measure("Profile · page services (IELTS)", () => {
+  const L = learnerSvc.learner(uid);
+  return Promise.all([
+    profileSvc.computeFullProfile(L), progress.getTrend14(uid), L.vocab(), L.chunks(), L.items(),
+    L.listeningMisses(), L.errors(), trajectory.getTrajectory(uid, 30), progress.getTodayFunnel(uid),
+    progress.getTodayEvidence(uid), readinessSvc.buildReadiness(L, "ielts"), memory.buildLearningMemory(L),
+  ]);
+}, undefined, true));
 rows.push(await measure("home · fresh day", homeCalls, clearMission, true));
 rows.push(await measure("home · mission exists", homeCalls, async () => {
   await clearMission();

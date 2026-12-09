@@ -1,7 +1,7 @@
 import { and, desc, eq, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { learningSnapshots, progressEvents } from "@/db/schema";
-import { computeFullProfile } from "@/server/services/learning-profile";
+import { computeFullProfile, type FullLearningProfile } from "@/server/services/learning-profile";
 import { asLearner, type LearnerRef } from "@/server/services/learner";
 import { todayKey } from "@/lib/text";
 import { shiftDays } from "@/lib/goal-plan-math";
@@ -12,11 +12,11 @@ const DAY = 86_400_000;
 
 /** Take today's snapshot and store it (idempotent per day — a second pass
  *  the same day refreshes it with the day's later evidence). */
-export async function takeDailySnapshot(ref: LearnerRef): Promise<LearningSnapshot> {
+export async function takeDailySnapshot(ref: LearnerRef, measuredProfile?: FullLearningProfile): Promise<LearningSnapshot> {
   const L = asLearner(ref);
   const userId = L.userId;
   const now = Date.now();
-  const fullProfile = await computeFullProfile(L);
+  const fullProfile = measuredProfile ?? await computeFullProfile(L);
 
   const [reviewRows, chunkRows, vocabRows, errorRows, eventRows] =
     await Promise.all([

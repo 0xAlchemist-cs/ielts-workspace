@@ -3,19 +3,14 @@ import { db, sqlite } from "@/db";
 import {
   chunkEvents,
   dailyMissions,
-  errors,
   reviewHistory,
   retrievalItems,
   speakingAttempts,
   userProgress,
-  vocabularies,
   writingAttempts,
   chunks as chunksT,
 } from "@/db/schema";
 import { todayKey } from "@/lib/text";
-import { attemptBandEvidence, retrievalAccuracy } from "@/lib/evidence";
-import { computeFullProfile } from "@/server/services/learning-profile";
-import { asLearner, type LearnerRef } from "@/server/services/learner";
 import type { MissionCounters } from "@/lib/types";
 
 export type FunnelEvent = keyof MissionCounters;
@@ -91,97 +86,33 @@ export async function getTodayFunnel(userId: number): Promise<MissionCounters> {
  * Concrete, evidence-backed wins for the day (real DB rows, never estimates):
  * the felt-progress layer the honest funnel alone doesn't give. */
 export interface DailyEvidence {
-  activated: number;        // chunks Passive → Active today
-  savedExpressions: number; // expressions saved while reading
-  usedInOutput: number;     // expressions produced in speaking/writing/IELTS
-  wordsAdded: number;       // new vocabulary saved
-  reviewAnswers: number;    // retrieval prompts answered
-  reviewCorrect: number;    // …of which correct
-  errorsCaptured: number;   // new errors banked for revenge practice
+  activated: number;
+  usedInOutput: number;
+  reviewAnswers: number;
+  reviewCorrect: number;
 }
 
-export async function getTodayEvidence(userId: number): Promise<DailyEvidence> {
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  const since = start.getTime();
-  const n = sql<number>`count(*)`;
-
-  const [act, saved, used, words, reviews, errs] = await Promise.all([
-    db.select({ n }).from(chunksT).where(and(eq(chunksT.userId, userId), gte(chunksT.activatedAt, since))),
-    db.select({ n }).from(chunksT).where(and(eq(chunksT.userId, userId), gte(chunksT.createdAt, since))),
-    db.select({ n }).from(chunkEvents).where(and(eq(chunkEvents.userId, userId), eq(chunkEvents.type, "ielts_use"), gte(chunkEvents.createdAt, since))),
-    db.select({ n }).from(vocabularies).where(and(eq(vocabularies.userId, userId), gte(vocabularies.createdAt, since))),
-    db.select({ n: sql<number>`count(*)`, ok: sql<number>`sum(${reviewHistory.correct})` })
+export async function getTodayEvidence(userId: number, since = new Date().setHours(0, 0, 0, 0)): Promise<DailyEvidence> {
+  const [activated, used, [reviews]] = await Promise.all([
+    db.$count(chunksT, and(eq(chunksT.userId, userId), gte(chunksT.activatedAt, since))),
+    db.$count(chunkEvents, and(eq(chunkEvents.userId, userId), eq(chunkEvents.type, "ielts_use"), gte(chunkEvents.createdAt, since))),
+    db.select({ n: sql<number>`count(*)`, ok: sql<number | null>`sum(${reviewHistory.correct})` })
       .from(reviewHistory)
       .where(and(eq(reviewHistory.userId, userId), gte(reviewHistory.createdAt, since))),
-    db.select({ n }).from(errors).where(and(eq(errors.userId, userId), gte(errors.createdAt, since))),
   ]);
 
   return {
-    activated: act[0]?.n ?? 0,
-    savedExpressions: saved[0]?.n ?? 0,
-    usedInOutput: used[0]?.n ?? 0,
-    wordsAdded: words[0]?.n ?? 0,
-    reviewAnswers: reviews[0]?.n ?? 0,
-    reviewCorrect: reviews[0]?.ok ?? 0,
-    errorsCaptured: errs[0]?.n ?? 0,
+    activated,
+    usedInOutput: used,
+    reviewAnswers: reviews.n,
+    reviewCorrect: reviews.ok ?? 0,
   };
 }
 
-export interface DashboardStats {
-  activeVocabulary: number;
-  passiveVocabulary: number;
-  activeChunks: number;
-  retrievalAccuracy: number | null; // % over last 30 days
-  averageStrength: number | null; // avg chunk retrieval strength
-  speakingBands: number[]; // recent overall estimates
-  weakestLink: { area: string; detail: string; count: number } | null;
-  daysStudied: number;
-  dueNow: number;
-}
-
-export async function getDashboardStats(
-  ref: LearnerRef,
-): Promise<DashboardStats> {
-  const L = asLearner(ref);
-  const userId = L.userId;
-  const month = Date.now() - 30 * 86_400_000;
-  const [reviewRows, vocabRows, chunkRows, speaking, fullProfile] = await Promise.all([
-    L.reviews(month + 1), L.vocab(), L.chunks(), L.latestAttempts("speaking"), computeFullProfile(L),
-  ]);
-  const activeV = vocabRows.filter((v) => v.status === "active").length;
-  const passiveV = vocabRows.filter((v) => v.status === "passive").length;
-  const chunkCount = chunkRows.filter((c) => c.activatedAt !== null).length;
-  const weak = fullProfile.weakestLink;
-  const weakest = weak ? {
-    area: `${weak.skill} · ${weak.subSkill}`, detail: weak.evidence,
-    count: fullProfile.errorPatterns.filter((p) => p.severity === "high").length,
-  } : null;
-
-  const [daysRow, dueRow] = await Promise.all([
-    db
-      .select({ c: sql<number>`count(distinct ${userProgress.date})` })
-      .from(userProgress)
-      .where(eq(userProgress.userId, userId)),
-    db
-      .select({ c: sql<number>`count(*)` })
-      .from(retrievalItems)
-      .where(and(eq(retrievalItems.userId, userId), sql`${retrievalItems.dueAt} <= ${Date.now()}`)),
-  ]);
-
-  const speakingBands = speaking.flatMap((s) => attemptBandEvidence(s) ?? []).slice(0, 5);
-
-  return {
-    activeVocabulary: activeV,
-    passiveVocabulary: passiveV,
-    activeChunks: chunkCount,
-    retrievalAccuracy: retrievalAccuracy(reviewRows),
-    averageStrength: chunkRows.length ? Math.round(chunkRows.reduce((a, c) => a + c.retrievalStrength, 0) / chunkRows.length) : null,
-    speakingBands,
-    weakestLink: weakest,
-    daysStudied: daysRow[0]?.c ?? 0,
-    dueNow: dueRow[0]?.c ?? 0,
-  };
+export async function getStudyDayCount(userId: number): Promise<number> {
+  const [row] = await db.select({ count: sql<number>`count(distinct ${userProgress.date})` })
+    .from(userProgress).where(eq(userProgress.userId, userId));
+  return row.count;
 }
 
 export interface NorthStar {

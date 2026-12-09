@@ -624,11 +624,11 @@ export async function getReviewBalance(ref: LearnerRef): Promise<{
   for (const item of items) {
     const isOverdue = item.dueAt <= now;
     const forgetting = item.forgettingDetected === 1;
-    const retDue = nextRetentionCheckDue(item) !== null && nextRetentionCheckDue(item)! <= now;
+    const retentionAt = nextRetentionCheckDue(item);
 
     if (isOverdue) overdue++;
     if (forgetting) atRisk++;
-    if (retDue) retentionDue++;
+    if (retentionAt !== null && retentionAt <= now) retentionDue++;
   }
 
   const totalUrgent = overdue + atRisk + retentionDue;

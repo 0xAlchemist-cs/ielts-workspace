@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { cetAttempts, externalSessions, learningProfiles, writingAttempts } from "@/db/schema";
 import type { ExamProfile } from "@/lib/exam-profiles";
-import { attemptBandEvidence, evidenceMean, practiceEvidence } from "@/lib/evidence";
+import { attemptBandEvidence, evidenceMean } from "@/lib/evidence";
 import { gapToTarget, MIN_RELIABLE_SAMPLES, sortSkillsByPriority } from "@/lib/goal-plan-math";
 import { asLearner, type LearnerRef } from "@/server/services/learner";
 import type { ReadinessState, ReadinessSnapshot, SkillReadiness } from "@/lib/readiness-types";
@@ -48,13 +48,12 @@ export async function buildReadiness(ref: LearnerRef, exam: ExamProfile): Promis
   const snapshot: ReadinessSnapshot = { exam, targetBand: null, skills: [], topGap: null, practiceFocus: null };
 
   if (exam === "ielts") {
-    const [profile, writes, speaks, rows, logged] = await Promise.all([
-      L.profile(), L.latestAttempts("writing"), L.latestAttempts("speaking"), L.latestPractice(),
+    const [profile, writes, speaks, practice, logged] = await Promise.all([
+      L.profile(), L.latestAttempts("writing"), L.latestAttempts("speaking"), L.recentObjectiveEvidence(),
       db.$count(externalSessions, and(eq(externalSessions.userId, userId), eq(externalSessions.skill, "speaking"))),
     ]);
     const target = profile?.targetBand ?? null;
     const bands = (attempts: typeof writes) => attempts.flatMap((w) => attemptBandEvidence(w) ?? []);
-    const practice = rows.flatMap((row) => practiceEvidence(row) ?? []);
     snapshot.targetBand = target;
     const objective = (skill: "reading" | "listening") => {
       const rows = practice.filter((r) => r.skill === skill);

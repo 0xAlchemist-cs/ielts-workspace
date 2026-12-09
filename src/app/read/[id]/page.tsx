@@ -3,7 +3,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { chunks as chunksT, contents, retrievalItems, sentences as sentencesT, vocabularies } from "@/db/schema";
 import { requireUser } from "@/server/current-user";
-import { getOrCreateTodayMission } from "@/server/services/mission";
+import { generateTodayMission } from "@/server/services/mission";
 import { saveCorpusChunk } from "@/server/services/bank";
 import { ensureRetrievalItem } from "@/server/services/retrieval";
 import { wordTiersFor } from "@/server/services/dictionary";
@@ -53,7 +53,7 @@ export default async function ReadPage({ params }: { params: Promise<{ id: strin
   }
 
   // ── Lab targets: user chunks from this content + corpus notice chunks ──────
-  const mission = await getOrCreateTodayMission(userId);
+  const mission = await generateTodayMission(userId);
   const noticeIds = (mission.plan.notice?.chunkIds ?? []).slice(0, 8);
 
   const userChunks = await db

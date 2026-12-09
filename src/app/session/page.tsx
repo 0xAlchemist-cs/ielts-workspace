@@ -1,5 +1,5 @@
 import { requireUser } from "@/server/current-user";
-import { getOrCreateTodayMission, markStepDone } from "@/server/services/mission";
+import { generateTodayMission, markStepDone } from "@/server/services/mission";
 import { buildSessionPlan } from "@/server/services/session-plan";
 import { SessionView } from "./view";
 import type { MissionPlan } from "@/lib/types";
@@ -19,7 +19,7 @@ type StepKey = "reading" | "listening" | "notice" | "deep" | "retrieval" | "spea
 export default async function SessionPage() {
   const cu = await requireUser();
   const userId = cu.user.id;
-  const mission = await getOrCreateTodayMission(userId);
+  const mission = await generateTodayMission(userId);
   const plan = mission.plan as MissionPlan;
 
   const summary = await buildSessionPlan(plan, cu.user.examProfile, userId);

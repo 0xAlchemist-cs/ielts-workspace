@@ -32,7 +32,7 @@ const CATEGORY_QUIET: Record<string, { en: string; zh: string }> = {
   new_item: { en: "new", zh: "新学" },
 };
 
-export function ProgressView({ story, plan, charts }: { story: LearningStory; plan: GoalPlan; charts: ProgressCharts }) {
+export function ProgressView({ story, plan, charts }: { story: LearningStory; plan: GoalPlan | null; charts: ProgressCharts }) {
   const bilingual = useBilingual();
   const fmt = (at: number) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
@@ -51,7 +51,7 @@ export function ProgressView({ story, plan, charts }: { story: LearningStory; pl
       </header>
 
       {/* ── 0 · 目标规划 + 图表 ──────────────────────────────────────────── */}
-      {plan.supportsTarget && <GoalPlanSection plan={plan} />}
+      {plan && <GoalPlanSection plan={plan} />}
       {charts.trend && <BandTrendGrid trend={charts.trend} />}
       <ActivityHeatmapChart activity={charts.activity} />
       <MemoryLadderChart memory={charts.memory} total={charts.memoryTotal} />

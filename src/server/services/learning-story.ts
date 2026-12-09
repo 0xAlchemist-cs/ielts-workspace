@@ -1,16 +1,11 @@
-/* ── V15.3 Learning Story — read-only presentation aggregation for /progress.
- *    NO new engine, score, trend or queue: every field is a real event or a
- *    fact derived by existing services (learning-memory, retention, bank).
- *    The page answers: what happened lately, what is strengthening, what
- *    keeps going wrong, what happens next. */
-
 import { and, desc, eq, gte } from "drizzle-orm";
 import { db } from "@/db";
 import {
-  chunkEvents, chunks as chunksT, contentHistory, errors as errorsT,
-  ieltsAttempts, ieltsTasks, reviewHistory, wrongPracticeLog,
+  chunkEvents, chunks as chunksT, contentHistory,
+  ieltsAttempts, ieltsTasks, wrongPracticeLog,
 } from "@/db/schema";
 import { buildLearningMemory, type Insight, type StrengthenedItem } from "./learning-memory";
+import { asLearner, type LearnerRef } from "./learner";
 import { generateReviewQueue, getReviewBalance } from "./retention";
 
 export interface StoryEvent {
@@ -53,29 +48,33 @@ export interface LearningStory {
 
 const DAY = 86_400_000;
 
-export async function buildLearningStory(userId: number): Promise<LearningStory> {
-  const since = Date.now() - 14 * DAY;
+export async function buildLearningStory(ref: LearnerRef): Promise<LearningStory> {
+  const L = asLearner(ref);
+  const userId = L.userId;
+  const now = Date.now();
+  const since = now - 14 * DAY;
 
-  /* ── 1 · recent — real events only, one human line each ─────────────── */
-  const [hist, evts, practices, attempts, reads] = await Promise.all([
-    db.select().from(reviewHistory).where(and(eq(reviewHistory.userId, userId), gte(reviewHistory.createdAt, since))).orderBy(desc(reviewHistory.createdAt)).limit(30),
-    db.select().from(chunkEvents).where(and(eq(chunkEvents.userId, userId), gte(chunkEvents.createdAt, since))).orderBy(desc(chunkEvents.createdAt)).limit(30),
+  const [history, evts, practices, attempts, reads, memory, errors, queue, balance] = await Promise.all([
+    L.latestReviews(500),
+    db.select({ at: chunkEvents.createdAt, type: chunkEvents.type, text: chunksT.text })
+      .from(chunkEvents).leftJoin(chunksT, eq(chunksT.id, chunkEvents.chunkId))
+      .where(and(eq(chunkEvents.userId, userId), gte(chunkEvents.createdAt, since))).orderBy(desc(chunkEvents.createdAt)).limit(30),
     db.select().from(wrongPracticeLog).where(eq(wrongPracticeLog.userId, userId)).orderBy(desc(wrongPracticeLog.createdAt)).limit(10),
-    db.select().from(ieltsAttempts).where(eq(ieltsAttempts.userId, userId)).orderBy(desc(ieltsAttempts.createdAt)).limit(5),
-    db.select().from(contentHistory).where(and(eq(contentHistory.userId, userId), gte(contentHistory.lastUsedAt, since))).orderBy(desc(contentHistory.lastUsedAt)).limit(8),
+    db.select({ at: ieltsAttempts.createdAt, prompt: ieltsTasks.prompt })
+      .from(ieltsAttempts).leftJoin(ieltsTasks, eq(ieltsAttempts.taskId, ieltsTasks.id))
+      .where(eq(ieltsAttempts.userId, userId)).orderBy(desc(ieltsAttempts.createdAt)).limit(5),
+    db.select({ lastUsedAt: contentHistory.lastUsedAt, skill: contentHistory.skill })
+      .from(contentHistory).where(and(eq(contentHistory.userId, userId), gte(contentHistory.lastUsedAt, since)))
+      .orderBy(desc(contentHistory.lastUsedAt)).limit(8),
+    buildLearningMemory(L),
+    L.errors(),
+    generateReviewQueue(L, 10),
+    getReviewBalance(L),
   ]);
-
-  // chunk labels for the event lines
-  const chunkIds = [...new Set(evts.map((e) => e.chunkId))];
-  const chunkLabels = new Map(
-    chunkIds.length
-      ? (await db.select({ id: chunksT.id, text: chunksT.text }).from(chunksT).where(gte(chunksT.id, Math.min(...chunkIds)))).map((c) => [c.id, c.text])
-      : [],
-  );
 
   const events: StoryEvent[] = [];
 
-  for (const h of hist.slice(0, 6)) {
+  for (const h of history.slice(0, 6).filter((r) => r.createdAt >= since)) {
     events.push({
       at: h.createdAt,
       en: h.quality >= 3 ? "Retrieval practice — recalled from memory" : "Retrieval practice — missed this time",
@@ -86,13 +85,12 @@ export async function buildLearningStory(userId: number): Promise<LearningStory>
   }
   for (const e of evts) {
     if (!["ielts_use", "context_transfer", "generation"].includes(e.type)) continue;
-    const label = chunkLabels.get(e.chunkId);
     events.push({
-      at: e.createdAt,
+      at: e.at,
       en: e.type === "ielts_use" ? "Used an expression in exam practice" : e.type === "context_transfer" ? "Used an expression in a new context" : "Wrote your own sentence with an expression",
       zh: e.type === "ielts_use" ? "在考试练习中用了一个表达" : e.type === "context_transfer" ? "在新语境中用了一个表达" : "用表达造了自己的句子",
       module: e.type === "ielts_use" ? "exam" : "practice",
-      item: label,
+      item: e.text ?? undefined,
     });
   }
   for (const p of practices) {
@@ -105,10 +103,9 @@ export async function buildLearningStory(userId: number): Promise<LearningStory>
     });
   }
   for (const a of attempts) {
-    const [t] = await db.select({ prompt: ieltsTasks.prompt }).from(ieltsTasks).where(eq(ieltsTasks.id, a.taskId)).limit(1);
-    const title = t?.prompt?.match(/"([^"]+)"/)?.[1];
+    const title = a.prompt?.match(/"([^"]+)"/)?.[1];
     events.push({
-      at: a.createdAt,
+      at: a.at,
       en: title ? `Reading practice — ${title}` : "Reading practice",
       zh: title ? `阅读练习——${title}` : "阅读练习",
       module: "exam",
@@ -126,39 +123,26 @@ export async function buildLearningStory(userId: number): Promise<LearningStory>
   events.sort((a, b) => b.at - a.at);
   const recent = events.slice(0, 9);
 
-  /* ── 2 · strengthening — facts from learning memory (threshold-enforced,
-   *      never invented) ───────────────────────────────────────────────── */
-  const memory = await buildLearningMemory(userId);
   const strengthening = { facts: memory.recentlyStrengthened, improvements: memory.improvements };
-
-  /* ── 3 · problems — the real Error Bank + queue membership ──────────── */
-  const errorRows = await db.select().from(errorsT)
-    .where(and(eq(errorsT.userId, userId), gte(errorsT.lastSeenAt, Date.now() - 30 * DAY)))
-    .orderBy(desc(errorsT.lastSeenAt)).limit(8);
-  // newest practice per error wins (list is desc — first occurrence per key)
+  const errorRows = errors.filter((e) => e.lastSeenAt >= now - 30 * DAY)
+    .sort((a, b) => b.lastSeenAt - a.lastSeenAt || a.category.localeCompare(b.category) || a.id - b.id)
+    .slice(0, 8);
   const practiceByError = new Map<number, (typeof practices)[number]>();
   for (const p of practices) if (!practiceByError.has(p.errorId)) practiceByError.set(p.errorId, p);
-  const queue = await generateReviewQueue(userId, 10);
-  const queuedErrorIds = new Set(
-    queue.filter((q) => q.itemType === "error" && q.sourceId != null).map((q) => q.sourceId as number),
-  );
-  const problems: StoryProblem[] = errorRows.map((e) => ({
-    errorId: e.id,
-    wrongForm: e.wrongForm,
-    correctForm: e.correctForm,
-    explanation: e.explanation ?? null,
-    occurrenceCount: e.occurrenceCount,
-    lastSeenAt: e.lastSeenAt ?? null,
-    lastPractice: practiceByError.has(e.id)
-      ? { result: practiceByError.get(e.id)!.result, at: practiceByError.get(e.id)!.createdAt }
-      : null,
-    queued: queuedErrorIds.has(e.id),
-  }));
-
-  /* ── 4 · next — the canonical queue, nothing else decides. Same slice as
-   *    the /review page's first session (standard, 10) so Today/Review/
-   *    Progress quote IDENTICAL numbers — never a second recommendation. */
-  const balance = await getReviewBalance(userId);
+  const queuedErrorIds = new Set(queue.filter((q) => q.itemType === "error").map((q) => q.sourceId));
+  const problems: StoryProblem[] = errorRows.map((e) => {
+    const practice = practiceByError.get(e.id);
+    return {
+      errorId: e.id,
+      wrongForm: e.wrongForm,
+      correctForm: e.correctForm,
+      explanation: e.explanation,
+      occurrenceCount: e.occurrenceCount,
+      lastSeenAt: e.lastSeenAt,
+      lastPractice: practice ? { result: practice.result, at: practice.createdAt } : null,
+      queued: queuedErrorIds.has(e.id),
+    };
+  });
   const composition: Record<string, number> = {};
   for (const q of queue) composition[q.category] = (composition[q.category] ?? 0) + 1;
   const next: StoryNext = {

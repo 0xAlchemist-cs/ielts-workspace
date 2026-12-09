@@ -14,6 +14,7 @@ import { toast } from "@/components/motion";
 import { T, useBilingual } from "@/components/i18n";
 import { plural } from "@/lib/plural";
 import type { CEFR, MissionCounters } from "@/lib/types";
+import type { DailyEvidence } from "@/server/services/progress";
 import type { FullLearningProfile, ErrorPattern } from "@/server/services/learning-profile";
 import type { SkillTrend } from "@/lib/types";
 import { MemoryInsights, type LearningMemory } from "./memory-insights";
@@ -66,26 +67,14 @@ export function ProfileView({
     activeChunks: number;
     retrievalAccuracy: number | null;
     averageStrength: number | null;
-    daysStudied: number;
     dueNow: number;
     totalItems: number;
-    todayFunnel: MissionCounters;
-    vocabStatusCounts: { passive: number; active: number };
-    chunkCount: number;
     trend: { days: string[]; produced: number[]; accuracy: (number | null)[] };
-    listening: { profile: Record<string, string>; misses: Record<string, number> };
+    listeningMisses: Record<string, number>;
   };
   funnel: MissionCounters;
   readiness: ReadinessSnapshot;
-  evidence: {
-    activated: number;
-    usedInOutput: number;
-    reviewAnswers: number;
-    reviewCorrect: number;
-    savedExpressions: number;
-    wordsAdded: number;
-    errorsCaptured: number;
-  };
+  evidence: DailyEvidence & { savedExpressions: number; wordsAdded: number; errorsCaptured: number };
 }) {
   const bilingual = useBilingual();
   const [immersion, setImmersion] = useState(profile.immersionLevel);
@@ -348,10 +337,10 @@ export function ProfileView({
       </Card>
 
       {/* Listening misses breakdown */}
-      {Object.keys(stats.listening.misses).length > 0 && (
+      {Object.keys(stats.listeningMisses).length > 0 && (
         <Card title={<T en="Why you miss things when listening" zh="听力漏听原因" />} className="mb-6">
           <div className="flex flex-wrap gap-1.5">
-            {Object.entries(stats.listening.misses).sort((a, b) => b[1] - a[1]).map(([cat, n]) => (
+            {Object.entries(stats.listeningMisses).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([cat, n]) => (
               <Badge key={cat} tone={cat === "known_not_recognized" ? "warn" : "neutral"}>
                 {MISS_ZH[cat] ?? cat} ×{n as number}
               </Badge>

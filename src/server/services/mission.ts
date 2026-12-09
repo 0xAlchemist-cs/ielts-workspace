@@ -7,6 +7,7 @@ import { cueCards, genericSpeakingPrompts, speakingPromptByChunk } from "@/lib/b
 import { todayKey } from "@/lib/text";
 import { generateReviewQueue } from "@/server/services/retention";
 import { allocateBudget, readMemoryPressure } from "@/server/services/planner";
+import { computeFullProfile } from "@/server/services/learning-profile";
 import { computeMissionDecision } from "@/server/services/priority-engine";
 import { takeDailySnapshot } from "@/server/services/trajectory";
 import { buildReadiness } from "@/server/services/readiness";
@@ -79,9 +80,6 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
   const existing = await getTodayMission(userId);
   if (existing) return existing;
 
-  // ONE read pass feeds every engine on this build — the profile, the items,
-  // the error bank and the history are each read once, not once per engine
-  // (see learner.ts). Building a mission writes nothing this pass caches.
   const L = learner(userId);
 
   let lite = liteOverride;
@@ -105,17 +103,12 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
     }
   }
 
-  // ── The canonical review queue is built ONCE. A Today-page load used to
-  // build it three times (priority engine, mission batch, today's expression)
-  // over the same items. Twelve entries cover the priority engine's largest
-  // need (a deep day), so its slice is exactly the queue it used to build
-  // for itself. ────────────────────────────────────────────────────────────
   const queueLimit = Math.max(12, lite ? 6 : Math.max(6, budget.reviewCount));
   const canonicalBatch = await generateReviewQueue(L, queueLimit);
 
   const [user] = await db.select({ exam: users.examProfile }).from(users).where(eq(users.id, userId));
-  const readiness = await buildReadiness(L, user.exam);
-  const decision = await computeMissionDecision(L, canonicalBatch, (readiness.topGap ?? readiness.practiceFocus)?.skill);
+  const [readiness, fullProfile] = await Promise.all([buildReadiness(L, user.exam), computeFullProfile(L)]);
+  const decision = await computeMissionDecision(L, canonicalBatch, (readiness.topGap ?? readiness.practiceFocus)?.skill, fullProfile);
   const primarySkill = decision.primarySkill;
   const readinessNote = readiness.practiceFocus ? {
     en: `Recent graded CET practice points to ${readiness.practiceFocus.label.en.toLowerCase()}.`,
@@ -241,12 +234,8 @@ export async function generateTodayMission(userId: number, liteOverride?: boolea
     .returning();
   if (!mission) return (await getTodayMission(userId))!;
 
-  // Today's trajectory snapshot. Building the mission is the one thing every
-  // active day has in common, so the trend engine gets fed without a
-  // scheduler — it had no production caller at all, and a real learner's
-  // trends, plateaus and progress events never moved.
   try {
-    await takeDailySnapshot(L);
+    await takeDailySnapshot(L, fullProfile);
   } catch (error) {
     console.error("Could not record the trajectory after creating the daily mission", error);
   }
@@ -395,10 +384,6 @@ export async function toggleTodayLite(userId: number): Promise<boolean> {
     .set({ plan: nextPlan, status: isPlanSettled(nextPlan) ? "completed" : "pending" })
     .where(eq(dailyMissions.id, mission.id));
   return toLite;
-}
-
-export async function getOrCreateTodayMission(userId: number): Promise<DailyMission> {
-  return (await getTodayMission(userId)) ?? (await generateTodayMission(userId));
 }
 
 const MISSION_STEPS = ["reading", "listening", "notice", "deep", "retrieval", "speaking", "transfer"] as const;

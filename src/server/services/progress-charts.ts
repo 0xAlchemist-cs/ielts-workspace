@@ -1,20 +1,3 @@
-/* ── Progress charts — read-only series for the Progress page.
- *
- * Three pictures, each built only from rows the learner's own actions wrote:
- *
- *  · band trend   — every graded sample over time, per skill. Bands come
- *                    through the evidence policy's single gate, so a mock
- *                    pseudo-band is never a point; reading/listening count
- *                    only attempts attributed to that skill (same rule the
- *                    readiness card uses, so the two never disagree).
- *  · activity     — one cell per local day: how many learning acts happened.
- *                    A mock-graded essay is still an essay the learner wrote,
- *                    so it counts here — as an act, never as a band.
- *  · memory       — where every expression in the memory bank sits on the
- *                    learning ladder (exposure → … → retention).
- *
- * Nothing is stored and nothing is written: these are views over the ledger. */
-
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -23,8 +6,6 @@ import {
   contentHistory,
   externalSessions,
   ieltsAttempts,
-  learningProfiles,
-  retrievalItems,
   reviewHistory,
   shadowAttempts,
   speakingAttempts,
@@ -48,9 +29,10 @@ import type {
   MemoryStage,
   ProgressCharts,
 } from "@/lib/goal-plan-types";
+import { asLearner, type LearnerRef } from "./learner";
 import { LEARNING_STATES, type LearningState } from "@/lib/types";
 
-const TREND_SKILLS: { skill: string; label: { en: string; zh: string }; source: BandTrend["source"]; how: { en: string; zh: string } }[] = [
+const TREND_SKILLS: { skill: "reading" | "listening" | "writing" | "speaking"; label: { en: string; zh: string }; source: BandTrend["source"]; how: { en: string; zh: string } }[] = [
   {
     skill: "reading", label: { en: "Reading", zh: "阅读" }, source: "deterministic_grade",
     how: { en: "A graded reading practice set creates the first point", zh: "做完一组阅读练习，就会出现第一个点" },
@@ -90,86 +72,87 @@ function buildTrend(
       const band = attemptBandEvidence(r);
       return band == null ? [] : [{ at: r.createdAt, band, source: "ai_band_live" }];
     });
-  const practicePoints = (skill: string): BandPoint[] =>
-    practices.flatMap((a) => {
-      const evidence = practiceEvidence(a);
-      return evidence?.skill === skill && evidence.band !== undefined
-        ? [{ at: a.createdAt, band: evidence.band, source: "deterministic_grade" }] : [];
-    });
-  const points = (skill: string): BandPoint[] => {
-    if (skill === "writing") return graded(writes);
-    if (skill === "speaking") return graded(speaks);
-    return practicePoints(skill);
-  };
+  const practicePoints = { reading: [] as BandPoint[], listening: [] as BandPoint[] };
+  for (const a of practices) {
+    const evidence = practiceEvidence(a);
+    if (evidence?.band !== undefined) {
+      practicePoints[evidence.skill].push({ at: a.createdAt, band: evidence.band, source: "deterministic_grade" });
+    }
+  }
+  const points = { ...practicePoints, writing: graded(writes), speaking: graded(speaks) };
   return TREND_SKILLS.map((t) => ({
     skill: t.skill,
     label: t.label,
     source: t.source,
-    points: points(t.skill),
+    points: points[t.skill],
     targetBand,
     how: t.how,
   }));
 }
 
-export async function buildProgressCharts(userId: number, exam: ExamProfile): Promise<ProgressCharts> {
+export async function buildProgressCharts(ref: LearnerRef, exam: ExamProfile): Promise<ProgressCharts> {
+  const L = asLearner(ref);
+  const userId = L.userId;
   const ielts = exam === "ielts";
-  const [writes, speaks, practices, target, reviews, events, reads, own, logged, pIelts, pWrites, pSpeaks, pShadows, pWrong, pCet, items] =
+  const attempts = ielts
+    ? Promise.all([
+        db.select({ feedback: writingAttempts.feedback, scores: writingAttempts.ieltsScores, createdAt: writingAttempts.createdAt })
+          .from(writingAttempts).where(eq(writingAttempts.userId, userId)).orderBy(asc(writingAttempts.createdAt)),
+        db.select({ feedback: speakingAttempts.feedback, scores: speakingAttempts.ieltsScores, createdAt: speakingAttempts.createdAt })
+          .from(speakingAttempts).where(eq(speakingAttempts.userId, userId)).orderBy(asc(speakingAttempts.createdAt)),
+        db.select({ responses: ieltsAttempts.responses, band: ieltsAttempts.band, score: ieltsAttempts.score, createdAt: ieltsAttempts.createdAt })
+          .from(ieltsAttempts).where(eq(ieltsAttempts.userId, userId)).orderBy(asc(ieltsAttempts.createdAt)),
+        L.profile(),
+      ]).then(([writes, speaks, practices, profile]) => ({
+        rows: [writes, speaks, practices],
+        trend: buildTrend(writes, speaks, practices, profile?.targetBand ?? null),
+      }))
+    : Promise.all([
+        db.select({ createdAt: writingAttempts.createdAt }).from(writingAttempts).where(eq(writingAttempts.userId, userId)),
+        db.select({ createdAt: speakingAttempts.createdAt }).from(speakingAttempts).where(eq(speakingAttempts.userId, userId)),
+        db.select({ createdAt: ieltsAttempts.createdAt }).from(ieltsAttempts).where(eq(ieltsAttempts.userId, userId)),
+      ]).then((rows) => ({ rows, trend: null }));
+
+  const [examActivity, reviews, events, reads, own, logged, pShadows, pWrong, pCet, items] =
     await Promise.all([
-      ielts
-        ? db.select({ feedback: writingAttempts.feedback, scores: writingAttempts.ieltsScores, createdAt: writingAttempts.createdAt })
-            .from(writingAttempts).where(eq(writingAttempts.userId, userId)).orderBy(asc(writingAttempts.createdAt))
-        : Promise.resolve([]),
-      ielts
-        ? db.select({ feedback: speakingAttempts.feedback, scores: speakingAttempts.ieltsScores, createdAt: speakingAttempts.createdAt })
-            .from(speakingAttempts).where(eq(speakingAttempts.userId, userId)).orderBy(asc(speakingAttempts.createdAt))
-        : Promise.resolve([]),
-      ielts
-        ? db.select({ responses: ieltsAttempts.responses, band: ieltsAttempts.band, score: ieltsAttempts.score, createdAt: ieltsAttempts.createdAt })
-            .from(ieltsAttempts).where(eq(ieltsAttempts.userId, userId)).orderBy(asc(ieltsAttempts.createdAt))
-        : Promise.resolve([]),
-      ielts
-        ? db.select({ targetBand: learningProfiles.targetBand }).from(learningProfiles).where(eq(learningProfiles.userId, userId)).limit(1)
-        : Promise.resolve([]),
+      attempts,
       db.select({ at: reviewHistory.createdAt }).from(reviewHistory).where(eq(reviewHistory.userId, userId)),
       db.select({ at: chunkEvents.createdAt }).from(chunkEvents).where(eq(chunkEvents.userId, userId)),
       db.select({ startedAt: contentHistory.startedAt, lastUsedAt: contentHistory.lastUsedAt })
         .from(contentHistory).where(eq(contentHistory.userId, userId)),
       db.select({ at: userSentences.createdAt }).from(userSentences).where(eq(userSentences.userId, userId)),
       db.select({ at: externalSessions.createdAt }).from(externalSessions).where(eq(externalSessions.userId, userId)),
-      db.select({ at: ieltsAttempts.createdAt }).from(ieltsAttempts).where(eq(ieltsAttempts.userId, userId)),
-      db.select({ at: writingAttempts.createdAt }).from(writingAttempts).where(eq(writingAttempts.userId, userId)),
-      db.select({ at: speakingAttempts.createdAt }).from(speakingAttempts).where(eq(speakingAttempts.userId, userId)),
       db.select({ at: shadowAttempts.createdAt }).from(shadowAttempts).where(eq(shadowAttempts.userId, userId)),
       db.select({ at: wrongPracticeLog.createdAt }).from(wrongPracticeLog).where(eq(wrongPracticeLog.userId, userId)),
       db.select({ at: cetAttempts.createdAt }).from(cetAttempts).where(eq(cetAttempts.userId, userId)),
-      db.select({ state: retrievalItems.learningState }).from(retrievalItems).where(eq(retrievalItems.userId, userId)),
+      L.items(),
     ]);
 
-  /* ── activity ─────────────────────────────────────────────────────────── */
-  const stamps: number[] = [];
-  for (const rows of [reviews, events, own, logged, pIelts, pWrites, pSpeaks, pShadows, pWrong, pCet]) {
-    for (const r of rows) stamps.push(r.at);
-  }
-  // a reading/listening session is one act on the day it opened; a later
-  // revisit is one more act on that day
-  for (const r of reads) {
-    stamps.push(r.startedAt);
-    if (localDayKey(r.lastUsedAt) !== localDayKey(r.startedAt)) stamps.push(r.lastUsedAt);
-  }
+  const countsByDay = new Map<string, number>();
   let firstTs: number | null = null;
-  for (const ts of stamps) if (firstTs == null || ts < firstTs) firstTs = ts;
+  const record = (ts: number, date = localDayKey(ts)) => {
+    countsByDay.set(date, (countsByDay.get(date) ?? 0) + 1);
+    if (firstTs === null || ts < firstTs) firstTs = ts;
+  };
+  for (const rows of [reviews, events, own, logged, pShadows, pWrong, pCet]) {
+    for (const r of rows) record(r.at);
+  }
+  for (const rows of examActivity.rows) {
+    for (const r of rows) record(r.createdAt);
+  }
+  for (const r of reads) {
+    const started = localDayKey(r.startedAt);
+    const lastUsed = localDayKey(r.lastUsedAt);
+    record(r.startedAt, started);
+    if (lastUsed !== started) record(r.lastUsedAt, lastUsed);
+  }
 
   const { startTs, endTs } = heatmapRange(firstTs);
   const today = localDayKey(Date.now());
   const days: ActivityDay[] = [];
   for (let t = startTs; t <= endTs; t = shiftDays(t, 1)) {
     const date = localDayKey(t);
-    days.push({ date, count: 0, future: date > today });
-  }
-  const indexOf = new Map(days.map((d, i) => [d.date, i] as const));
-  for (const ts of stamps) {
-    const i = indexOf.get(localDayKey(ts));
-    if (i !== undefined) days[i].count += 1;
+    days.push({ date, count: countsByDay.get(date) ?? 0, future: date > today });
   }
   const total = days.reduce((a, d) => a + d.count, 0);
   // streaks run over the days that happened — the rest of the week is not a gap
@@ -185,12 +168,11 @@ export async function buildProgressCharts(userId: number, exam: ExamProfile): Pr
     longestStreak: streaks.longest,
   };
 
-  /* ── memory ladder ────────────────────────────────────────────────────── */
   const counts = new Map<LearningState, number>(LEARNING_STATES.map((s) => [s, 0] as const));
   const ladder: readonly string[] = LEARNING_STATES;
   for (const it of items) {
-    const raw = (it.state as { state?: unknown } | null)?.state;
-    const state = ladder.includes(raw as string) ? (raw as LearningState) : "exposure"; // a row without a state sits at the bottom rung
+    const raw = it.learningState?.state;
+    const state = raw && ladder.includes(raw) ? raw : "exposure"; // a row without a state sits at the bottom rung
     counts.set(state, (counts.get(state) ?? 0) + 1);
   }
   const memory: MemoryStage[] = LEARNING_STATES.map((state) => ({
@@ -199,13 +181,14 @@ export async function buildProgressCharts(userId: number, exam: ExamProfile): Pr
     count: counts.get(state) ?? 0,
     reached: 0,
   }));
-  // reaching a higher rung implies having passed the lower ones → cumulative
-  for (let i = 0; i < memory.length; i++) {
-    memory[i].reached = memory.slice(i).reduce((a, m) => a + m.count, 0);
+  let reached = 0;
+  for (let i = memory.length - 1; i >= 0; i--) {
+    reached += memory[i].count;
+    memory[i].reached = reached;
   }
 
   return {
-    trend: ielts ? buildTrend(writes, speaks, practices, target[0]?.targetBand ?? null) : null,
+    trend: examActivity.trend,
     activity,
     memory,
     memoryTotal: items.length,

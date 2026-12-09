@@ -92,6 +92,7 @@ async function main() {
   const { eq, sql } = await import("drizzle-orm");
   const { todayKey } = await import("../src/lib/text");
   const { buildReadiness, setTargetBand } = await import("../src/server/services/readiness");
+  const { learner } = await import("../src/server/services/learner");
   const { buildGoalPlan } = await import("../src/server/services/goal-plan");
   const { buildProgressCharts } = await import("../src/server/services/progress-charts");
   const { splitMinutesByGap, localDayKey, heatmapRange, bandShare } = await import("../src/lib/goal-plan-math");
@@ -423,6 +424,25 @@ async function main() {
     check("G11: the scale rises monotonically over every half band 0–9",
       halfBands.every((b, i) => i === 0 || bandShare(halfBands[i - 1]) < bandShare(b)));
   }
+
+  const historyUser = await mkUser("__gp_long_history__", "ielts", 7);
+  const old = at(-75, 11, 0);
+  await liveEssay(historyUser, 9, old);
+  for (let ago = 12; ago > 0; ago--) await liveEssay(historyUser, 5, at(-ago, 11, 0));
+  const read = learner(historyUser);
+  const [historyPlan, historyCharts] = await Promise.all([buildGoalPlan(read, "ielts"), buildProgressCharts(read, "ielts")]);
+  const writing = historyCharts.trend?.find((t) => t.skill === "writing");
+  check("G12: all 13 grades trend chronologically, but only the latest 10 drive the goal",
+    writing?.points.length === 13 && writing.points[0].at === old && writing.points[0].band === 9 &&
+    skillOf(historyPlan, "writing").currentBand === 5 && skillOf(historyPlan, "writing").gap === 2);
+  check("G12: the oldest essay contributes exactly one act on its local date",
+    historyCharts.activity.days.find((d) => d.date === localDayKey(old))?.count === 1 && historyCharts.activity.total === 13);
+  await liveEssay(historyUser, 8, at(0, 12, 0));
+  const freshRead = learner(historyUser);
+  const [nextPlan, nextCharts] = await Promise.all([buildGoalPlan(freshRead, "ielts"), buildProgressCharts(freshRead, "ielts")]);
+  check("G12: a new read after a grade sees it in the bounded sample, trend and activity",
+    near(skillOf(nextPlan, "writing").currentBand, 5.3) && nextCharts.activity.total === 14 &&
+    nextCharts.trend?.find((t) => t.skill === "writing")?.points.at(-1)?.band === 8);
 
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail > 0) {

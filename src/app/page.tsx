@@ -1,13 +1,13 @@
 import { btn } from "@/components/ui";
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { and, eq, gte, lte } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { ArrowRight, Check } from "lucide-react";
 import { db } from "@/db";
-import { chunkEvents as chunkEventsT, retrievalItems, reviewHistory as reviewHistoryT, vocabularies as vocabT } from "@/db/schema";
+import { chunkEvents as chunkEventsT, reviewHistory as reviewHistoryT, vocabularies as vocabT } from "@/db/schema";
 import { requireUser } from "@/server/current-user";
-import { getOrCreateTodayMission } from "@/server/services/mission";
-import { getDashboardStats, getTodayEvidence, getReturningToday } from "@/server/services/progress";
+import { generateTodayMission } from "@/server/services/mission";
+import { getStudyDayCount, getTodayEvidence, getReturningToday } from "@/server/services/progress";
 import { projectTomorrow, readMemoryPressure } from "@/server/services/planner";
 import { buildSessionPlan } from "@/server/services/session-plan";
 import { getTodaysExpression } from "@/server/services/todays-expression";
@@ -36,33 +36,24 @@ function greeting() {
 export default async function HomePage() {
   const cu = await requireUser();
   const userId = cu.user.id;
-  const mission = await getOrCreateTodayMission(userId);
+  const mission = await generateTodayMission(userId);
   const plan = mission.plan as MissionPlan;
   // one Learner pass for everything rendered after the mission exists
-  const L = learner(userId);
+  const L = learner(userId, cu.profile);
   // beginner = no learning history AND hasn't seen the tour (tour completion
   // sets the tour_done cookie via completeTourAction). Once the tour is done
   // the three history probes are not needed at all.
   const tourDone = (await cookies()).get("tour_done")?.value === "1";
-  const hasHistory = tourDone
-    ? Promise.resolve(true)
-    : Promise.all([
-        db.select({ id: chunkEventsT.id }).from(chunkEventsT).where(eq(chunkEventsT.userId, userId)).limit(1),
-        db.select({ id: reviewHistoryT.id }).from(reviewHistoryT).where(eq(reviewHistoryT.userId, userId)).limit(1),
-        db.select({ id: vocabT.id }).from(vocabT).where(eq(vocabT.userId, userId)).limit(1),
-      ]).then((probes) => probes.some((rows) => rows.length > 0));
-  const [stats, evidence, returning, expr, isBeginner] = await Promise.all([
-    getDashboardStats(L),
-    getTodayEvidence(userId),
-    getReturningToday(userId),
-    getTodaysExpression(L),
-    hasHistory.then((any) => !any),
-  ]);
+  const hasHistory = tourDone || (await Promise.all([
+    db.select({ id: chunkEventsT.id }).from(chunkEventsT).where(eq(chunkEventsT.userId, userId)).limit(1),
+    db.select({ id: reviewHistoryT.id }).from(reviewHistoryT).where(eq(reviewHistoryT.userId, userId)).limit(1),
+    db.select({ id: vocabT.id }).from(vocabT).where(eq(vocabT.userId, userId)).limit(1),
+  ])).some((rows) => rows.length > 0);
   const bilingual = (cu.profile.immersionLevel ?? 1) <= 2;
   const g = greeting();
 
   /* ── Beginner: one card, one button — the loop is taught at /welcome ──── */
-  if (isBeginner) {
+  if (!hasHistory) {
     return (
       <div className="mx-auto flex min-h-[70vh] w-full max-w-[560px] flex-col justify-center">
         <header>
@@ -95,7 +86,10 @@ export default async function HomePage() {
     );
   }
 
-  /* ── Regular: greeting → today's expression → today's practice ───────── */
+  const [daysStudied, items, evidence, returning, expr] = await Promise.all([
+    getStudyDayCount(userId), L.items(), getTodayEvidence(userId), getReturningToday(userId), getTodaysExpression(L),
+  ]);
+  const now = new Date().getTime();
 
   // START target: the first unfinished step of today's plan (never a dead link)
   const stepHrefs: { href: string; done: boolean; skipped: boolean }[] = [
@@ -119,7 +113,7 @@ export default async function HomePage() {
   // the day's action, in learner words — never the engine's skill path.
   // V16: a rescue day says so honestly (the planner already decided the day
   // is about steadying memory — the title must not pretend it's new learning)
-  const dueNow = stats.dueNow;
+  const dueNow = items.filter((i) => i.dueAt <= now).length;
   const isRescue = plan.rationale?.planWhy?.mode === "rescue";
   const practiceTitle = isRescue
     ? { en: `Steady your memory first — ${plural(dueNow, "item")}`, zh: `先把记忆稳住 — ${dueNow} 项` }
@@ -161,13 +155,10 @@ export default async function HomePage() {
     t0.setHours(0, 0, 0, 0);
     const from = t0.getTime() + 2 * 86_400_000;
     const to = from + 86_400_000;
-    const dueRows = await db
-      .select({ dueAt: retrievalItems.dueAt })
-      .from(retrievalItems)
-      .where(and(eq(retrievalItems.userId, userId), gte(retrievalItems.dueAt, from), lte(retrievalItems.dueAt, to)));
+    const dueTomorrowCount = items.filter((i) => i.dueAt >= from && i.dueAt <= to).length;
     const { pressure } = await readMemoryPressure(L);
     const tomorrow = projectTomorrow({
-      dueTomorrowCount: dueRows.length,
+      dueTomorrowCount,
       todayRiskCount: Math.min(pressure.atRiskCount + pressure.recentFailures, 12),
     });
     tomorrowLine = tomorrow.successLine;
@@ -179,7 +170,7 @@ export default async function HomePage() {
       <header>
         <p className="t-caption">
           {new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
-          {stats.daysStudied > 0 && ` · Day ${stats.daysStudied}`}
+          {daysStudied > 0 && ` · Day ${daysStudied}`}
         </p>
         <h1 className="t-display mt-2">
           <T en={g.en} zh={g.zh} />

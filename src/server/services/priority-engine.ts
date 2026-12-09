@@ -1,7 +1,7 @@
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { dailyMissions } from "@/db/schema";
-import { computeFullProfile } from "@/server/services/learning-profile";
+import { computeFullProfile, type FullLearningProfile } from "@/server/services/learning-profile";
 import { generateReviewQueue, type ReviewQueueEntry } from "@/server/services/retention";
 import { getTrajectory } from "@/server/services/trajectory";
 import { asLearner, type LearnerRef } from "@/server/services/learner";
@@ -54,12 +54,13 @@ export async function computeMissionDecision(
   /** the canonical queue, when the caller already built it (≥ 12 entries) */
   queue?: readonly ReviewQueueEntry[],
   preferredSkill?: MeasuredSkill,
+  measuredProfile?: FullLearningProfile,
 ): Promise<MissionDecision> {
   const L = asLearner(ref);
   const now = Date.now();
   // ── Gather the evidence (one Learner pass) ──────────────────────────────
   const [fullProfile, items, reviews, errors, [lastMission], profile, trajectory] = await Promise.all([
-    computeFullProfile(L),
+    measuredProfile ?? computeFullProfile(L),
     L.items(),
     L.latestReviews(20),
     L.errors(),

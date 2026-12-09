@@ -1,6 +1,6 @@
 import type { ErrorCategory, ErrorStatus } from "@/lib/types";
 import { plural } from "@/lib/plural";
-import { attemptBandEvidence, evidenceMean, practiceEvidence, retrievalAccuracy } from "@/lib/evidence";
+import { attemptBandEvidence, evidenceMean, retrievalAccuracy } from "@/lib/evidence";
 import { rankByNeed } from "@/lib/focus-policy";
 import { asLearner, type AttemptRow, type LearnerRef } from "@/server/services/learner";
 
@@ -132,9 +132,9 @@ function gradedDimension(rows: AttemptRow[], key: string, label: string, field =
 
 export async function computeFullProfile(ref: LearnerRef): Promise<FullLearningProfile> {
   const L = asLearner(ref);
-  const [reviews, chunks, speaks, writes, misses, events, practice, retained, errorPatterns] = await Promise.all([
+  const [reviews, chunks, speaks, writes, misses, events, objective, retained, errorPatterns] = await Promise.all([
     L.reviews(Date.now() - 30 * 86_400_000 + 1), L.chunks(), L.latestAttempts("speaking"),
-    L.latestAttempts("writing"), L.listeningMisses(), L.events(), L.latestPractice(),
+    L.latestAttempts("writing"), L.listeningMisses(), L.events(), L.recentObjectiveEvidence(),
     L.retainedChunkIds(), detectErrorPatterns(L),
   ]);
   const transfers = new Set(events.filter((e) => e.type === "speaking_use" || e.type === "ielts_use").map((e) => e.chunkId));
@@ -157,7 +157,6 @@ export async function computeFullProfile(ref: LearnerRef): Promise<FullLearningP
     },
   ];
 
-  const objective = practice.flatMap((row) => practiceEvidence(row) ?? []);
   const comprehension = (skill: "reading" | "listening"): DimensionScore => {
     const samples = objective.flatMap((r) => r.skill === skill ? r.accuracy ?? [] : []);
     const mean = evidenceMean(samples);

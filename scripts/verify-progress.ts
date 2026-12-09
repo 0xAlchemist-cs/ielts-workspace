@@ -97,6 +97,15 @@ async function main() {
       cetStory.problems.length === 0 && cetStory.recent.length === 0 && cetStory.next.count === 0,
       JSON.stringify({ p: cetStory.problems.length, r: cetStory.recent.length, n: cetStory.next.count }));
 
+    const tiedAt = Date.now() + 1_000;
+    const [vocabulary, grammar] = await db.insert(errorsT).values([
+      { userId: uid, category: "vocabulary", wrongForm: "tie vocab", correctForm: "word", sourceModule: "writing", lastSeenAt: tiedAt },
+      { userId: uid, category: "grammar", wrongForm: "tie grammar", correctForm: "words", sourceModule: "writing", lastSeenAt: tiedAt },
+    ]).returning({ id: errorsT.id });
+    const tiedStory = await buildLearningStory(uid);
+    check("⑩ equally recent errors preserve category order from the original Error Bank read",
+      tiedStory.problems[0]?.errorId === grammar.id && tiedStory.problems[1]?.errorId === vocabulary.id);
+
     console.log(`\n${pass} passed, ${fail} failed`);
   } finally {
     if (uid != null) {

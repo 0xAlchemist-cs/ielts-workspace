@@ -68,14 +68,10 @@ async function main() {
   });
 
   /* ── E2 · every band consumer agrees (conflict-of-sources red test) ── */
-  const { getDashboardStats } = await import("../src/server/services/progress");
-  const stats = await getDashboardStats(uid);
-  check("E2: dashboard speakingBands show the REAL band (7.0)",
-    Array.isArray(stats.speakingBands) && stats.speakingBands.includes(7),
-    `bands=${JSON.stringify(stats.speakingBands)}`);
-  check("E2: dashboard speakingBands never include the mock pseudo-band (5.5)",
-    Array.isArray(stats.speakingBands) && !stats.speakingBands.includes(5.5),
-    `bands=${JSON.stringify(stats.speakingBands)}`);
+  const { buildProgressCharts: firstCharts } = await import("../src/server/services/progress-charts");
+  const speakingTrend = (await firstCharts(uid, "ielts")).trend?.find((s) => s.skill === "speaking");
+  check("E2: the Progress trend includes the real speaking band and no mock band",
+    JSON.stringify(speakingTrend?.points.map((p) => p.band)) === "[7]");
 
   const { computeFullProfile } = await import("../src/server/services/learning-profile");
   const profile = await computeFullProfile(uid);
@@ -143,7 +139,8 @@ async function main() {
     (await buildGoalPlan(fresh.id, "ielts")).skills.every((s) => s.gap === null && s.rank === null && s.minutes === null));
   for (const target of [7, 5, null]) {
     await setTargetBand(fresh.id, target);
-    const [readiness, plan, charts] = await Promise.all([buildReadiness(fresh.id, "ielts"), buildGoalPlan(fresh.id, "ielts"), buildProgressCharts(fresh.id, "ielts")]);
+    const read = learner(fresh.id);
+    const [readiness, plan, charts] = await Promise.all([buildReadiness(read, "ielts"), buildGoalPlan(read, "ielts"), buildProgressCharts(read, "ielts")]);
     check(`target ${target} is consistent across readiness, plan and charts`,
       readiness.targetBand === target && plan.targetBand === target && charts.trend?.every((s) => s.targetBand === target) === true &&
       readiness.topGap?.skill === (target === 7 ? "writing" : undefined) &&
@@ -156,8 +153,8 @@ async function main() {
   check("priority consumes the same real zero", decision.rationale.primaryFocus.score === 0 && decision.rationale.primaryFocus.skill === "reading");
 
   const fault = new Error("injected evidence query failure");
-  const broken = { ...learner(fresh.id), latestPractice: async () => { throw fault; } };
-  const failed = await Promise.allSettled([getDashboardStats(broken), buildReadiness(broken, "ielts"), computeMissionDecision(broken)]);
+  const broken = { ...learner(fresh.id), recentObjectiveEvidence: async () => { throw fault; } };
+  const failed = await Promise.allSettled([computeFullProfile(broken), buildReadiness(broken, "ielts"), computeMissionDecision(broken)]);
   check("query failure propagates, rather than producing unknown or no gap",
     failed.every((r) => r.status === "rejected" && r.reason === fault));
 

@@ -20,7 +20,9 @@ import {
 import { generateTodayMission, markStepDone } from "../src/server/services/mission";
 import { saveCorpusChunk, saveVocabulary } from "../src/server/services/bank";
 import { generateReviewQueue } from "../src/server/services/retention";
-import { getDashboardStats, getTodayFunnel, recordEvent } from "../src/server/services/progress";
+import { computeFullProfile } from "../src/server/services/learning-profile";
+import { learner } from "../src/server/services/learner";
+import { getStudyDayCount, getTodayFunnel, recordEvent } from "../src/server/services/progress";
 import { gradeRetrieval } from "../src/lib/grading";
 import { detectChunksInSentence } from "../src/lib/chunk-detect";
 import { lookupWord } from "../src/server/services/dictionary";
@@ -123,10 +125,11 @@ async function main() {
     const writing = await prov.writing({ prompt: "Technology essay…", text: "Many people think technology is good. It is very good. A lot of people use it every day and it makes life very easy. I think this is good." });
     check("mock writing feedback has comparisons", writing.comparisons.length >= 2);
 
-    // ⑪ dashboard stats
-    const stats = await getDashboardStats(userId);
-    check("dashboard counts active chunks = 1", stats.activeChunks === 1);
-    check("dashboard weakest link is either a measured dimension or unknown", stats.weakestLink === null || stats.weakestLink.area.length > 0, JSON.stringify(stats.weakestLink));
+    const L = learner(userId);
+    const [profile, chunks, dayCount] = await Promise.all([computeFullProfile(L), L.chunks(), getStudyDayCount(userId)]);
+    check("one active chunk in the learner bank", chunks.filter((c) => c.activatedAt !== null).length === 1);
+    check("profile weakest link is measured or unknown", profile.weakestLink === null || profile.weakestLink.subSkill.length > 0, JSON.stringify(profile.weakestLink));
+    check("multiple acts on the same day count as one study day", dayCount === 1);
 
     // ⑫ mission step marking
     await markStepDone(userId, "reading");

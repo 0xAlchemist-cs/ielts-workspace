@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { learningProfiles, listeningMisses, shadowAttempts, vocabularies } from "@/db/schema";
 import { logChunkEvent } from "@/server/services/events";
@@ -50,17 +50,6 @@ export async function saveMiss(input: {
     }
   }
   return { knownButNotRecognized: false };
-}
-
-export async function missStats(userId: number): Promise<Record<string, number>> {
-  const rows = await db
-    .select({ category: listeningMisses.category, c: sql<number>`count(*)` })
-    .from(listeningMisses)
-    .where(eq(listeningMisses.userId, userId))
-    .groupBy(listeningMisses.category);
-  const out: Record<string, number> = {};
-  for (const r of rows) out[r.category] = r.c;
-  return out;
 }
 
 const LEVEL_ORDER = ["A2", "B1", "B2"];

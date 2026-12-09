@@ -8,7 +8,7 @@ import {
 } from "@/lib/goal-plan-math";
 import type { GoalPlan, SkillGoal } from "@/lib/goal-plan-types";
 import type { SkillReadiness } from "@/lib/readiness-types";
-import { learner } from "./learner";
+import { asLearner, type LearnerRef } from "./learner";
 import { evidenceMean } from "@/lib/evidence";
 import { buildReadiness } from "./readiness";
 
@@ -51,8 +51,8 @@ function bucketOf(state: SkillReadiness["state"]): ActionBucket {
   return "hold";
 }
 
-export async function buildGoalPlan(userId: number, exam: ExamProfile): Promise<GoalPlan> {
-  const L = learner(userId);
+export async function buildGoalPlan(ref: LearnerRef, exam: ExamProfile): Promise<GoalPlan> {
+  const L = asLearner(ref);
   const [readiness, profile] = await Promise.all([buildReadiness(L, exam), L.profile()]);
   const supportsTarget = exam === "ielts";
   const targetBand = readiness.targetBand;

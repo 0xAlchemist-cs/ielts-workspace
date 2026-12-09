@@ -49,7 +49,11 @@ export function attemptBandEvidence(
     : ieltsBand(field(row.feedback, "overallEstimate")) ?? ieltsBand(field(row.scores, "overallEstimate"));
 }
 
-export function practiceEvidence(row: { responses: unknown; band: number | null; score: number | null }) {
+export function practiceEvidence(row: { responses: unknown; band: number | null; score: number | null }): {
+  skill: "reading" | "listening";
+  accuracy: number | null;
+  band: number | undefined;
+} | null {
   const skill = field(row.responses, "taskSkill");
   if (skill !== "reading" && skill !== "listening") return null;
   const source = field(row.responses, "source");
