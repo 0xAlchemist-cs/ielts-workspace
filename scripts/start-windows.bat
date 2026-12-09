@@ -26,7 +26,7 @@ if errorlevel 1 (
 )
 if not exist "node_modules\next\dist\bin\next" (
   echo.
-  echo  Dependencies are missing. In this folder run:  npm ci
+  echo  Dependencies are missing. Follow the Windows install steps in README.md.
   echo.
   pause
   exit /b 1

@@ -62,17 +62,25 @@ The **target plan** (IELTS) on the Progress page follows the same rule, with the
 
 ### Requirements and quick start
 
-Node.js 22 (as used in CI) · npm · embedded SQLite.
+Use Node.js 22 and npm. Install dependencies from the repository root:
 
-For a **fresh checkout with no `data/app.db`**:
+| Environment | Install command |
+|---|---|
+| Windows 11 x64 with x64 Node.js and the [Visual C++ v14 Redistributable (x64)](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) | `npm ci --ignore-scripts` |
+| Linux CI | `npm ci` |
+
+On Windows x64 the locked npm package already includes the native SQLite binary. The install command skips lifecycle scripts for this invocation only, so npm does not try to rebuild it with MSVC. Keep optional dependencies enabled; the build uses platform packages from the lockfile.
+
+Run these commands in order only in a **fresh checkout with no `data/app.db`**:
 
 ```bash
-npm ci
-npm run db:push && npm run db:seed
-npm run dev
+npm run db:push
+npm run db:seed
 ```
 
 Have an existing workspace? Skip schema push and seeding. For schema changes follow [Database migrations](./docs/migrations.md).
+
+Start development with `npm run dev`. For production, run `npm run build` and then `npm start`; open `http://127.0.0.1:3000`.
 
 The built-in Mock provider supports offline AI practice. For live grading, configure a public OpenAI-compatible endpoint in **Settings → AI Provider**, or set `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` in `.env.local` (see [`.env.local.example`](./.env.local.example)). To add the full dictionary, put the ECDICT files `ecdict.csv` and `lemma.en.txt` in `data/`, then run `npm run db:dict` against the intended workspace; the importer writes to SQLite.
 
@@ -179,17 +187,25 @@ If an SSH push exits with 141 **after** the hook reports all green and the SSH c
 
 ### 环境要求与快速开始
 
-Node.js 22（与 CI 一致）· npm · 内嵌 SQLite。
+使用 Node.js 22 和 npm，在仓库根目录安装依赖：
 
-仅在 **新检出的仓库还没有 `data/app.db`** 时初始化：
+| 运行环境 | 安装命令 |
+|---|---|
+| Windows 11 x64，使用 x64 版 Node.js 和 [Visual C++ v14 运行库（x64）](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) | `npm ci --ignore-scripts` |
+| Linux CI | `npm ci` |
+
+Windows x64 所需的原生 SQLite 二进制已随锁定的 npm 包发布。该命令只在本次安装跳过生命周期脚本，避免 npm 调用 MSVC 重新编译。保留可选依赖，构建需要锁文件中的平台专用包。
+
+仅当 **新检出的仓库还没有 `data/app.db`** 时依次运行：
 
 ```bash
-npm ci
-npm run db:push && npm run db:seed
-npm run dev
+npm run db:push
+npm run db:seed
 ```
 
 已有工作区就跳过 schema push 和种子导入；库结构有变化时按[数据库迁移](./docs/migrations.md)手册操作。
+
+开发使用 `npm run dev`。运行生产版本时先执行 `npm run build`，再执行 `npm start`，打开 `http://127.0.0.1:3000`。
 
 内置 Mock 支持离线 AI 练习。启用真实评分可在**设置 → AI Provider** 填入公网可达的 OpenAI 兼容端点，或在 `.env.local` 设置 `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`（见 [`.env.local.example`](./.env.local.example)）。导入完整词典时，把 ECDICT 的 `ecdict.csv`、`lemma.en.txt` 放入 `data/`，再在目标工作区运行 `npm run db:dict`；导入器会写入 SQLite。
 
