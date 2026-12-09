@@ -56,15 +56,12 @@ export function Modal({
           "a[href], button, input, select, textarea, summary, audio[controls], [tabindex], [contenteditable=true]",
         )].filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert]") &&
           el.getClientRects().length && getComputedStyle(el).visibility === "visible");
-        const first = controls[0];
-        const last = controls.at(-1);
-        if (!first || !last) {
-          event.preventDefault();
-          event.currentTarget.focus();
-        } else if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
-          event.preventDefault();
-          (event.shiftKey ? last : first).focus();
-        }
+        event.preventDefault();
+        const current = controls.findIndex((el) => el === document.activeElement);
+        const next = event.shiftKey
+          ? (current <= 0 ? controls.length - 1 : current - 1)
+          : current + 1;
+        (controls[next] ?? controls[0] ?? event.currentTarget).focus();
       }}
     >
       {children}
