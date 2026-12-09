@@ -1,8 +1,6 @@
-# 产品重构方案（v2 定稿，依据 ROLE.md spec）
+# 产品重构方案（v2 历史记录）
 
-> 本文件是重构的唯一权威进度锚点。跨会话续作时先读此文件。
-> 红线：不破坏任何已工作的引擎（见 spec "DO NOT BREAK THESE"）；数据不动；
-> 每阶段完成即打勾并跑 verify 相关子集，全部完成后跑 verify:all + build + E2E。
+> 下文保留当时的设计与进度，不再作为开发入口。现行导航见 [sidebar.tsx](../src/components/shell/sidebar.tsx)：主入口是今日、练习、内容库、进步，画像另有入口；旧 `/ielts/mock` 和 `/lab` 已分别重定向到 `/ielts` 和 `/`。现行开发规范与门禁见 [AGENTS.md](../AGENTS.md)。
 
 ## 定稿决策
 

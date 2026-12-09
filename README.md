@@ -62,25 +62,19 @@ The **target plan** (IELTS) on the Progress page follows the same rule, with the
 
 ### Requirements and quick start
 
-Node.js 22 (as used in CI) · npm · no external database (SQLite, embedded).
+Node.js 22 (as used in CI) · npm · embedded SQLite.
 
-```bash
-npm install
-npm run db:push && npm run db:seed
-npm run dev            # dev server on 127.0.0.1:3000
-```
-
-Runs fully offline with the built-in Mock AI. To unlock real LLM grading, add any OpenAI-compatible endpoint in **Settings → AI Provider**, or set `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` in `.env.local` (see [`.env.local.example`](./.env.local.example)). For the full dictionary corpus also run `npm run db:dict` (needs `data/ecdict.csv`, see the production install below).
-
-Production install:
+For a **fresh checkout with no `data/app.db`**:
 
 ```bash
 npm ci
-curl -L -o data/ecdict.csv   https://raw.githubusercontent.com/skywind3000/ECDICT/master/ecdict.csv
-curl -L -o data/lemma.en.txt https://raw.githubusercontent.com/skywind3000/ECDICT/master/lemma.en.txt
-npm run db:push && npm run db:seed && npm run db:dict
-npm run build && npm run start   # binds 127.0.0.1:3000
+npm run db:push && npm run db:seed
+npm run dev
 ```
+
+Have an existing workspace? Skip schema push and seeding. For schema changes follow [Database migrations](./docs/migrations.md).
+
+The built-in Mock provider supports offline AI practice. For live grading, configure a public OpenAI-compatible endpoint in **Settings → AI Provider**, or set `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` in `.env.local` (see [`.env.local.example`](./.env.local.example)). To add the full dictionary, put the ECDICT files `ecdict.csv` and `lemma.en.txt` in `data/`, then run `npm run db:dict` against the intended workspace; the importer writes to SQLite.
 
 ### A day looks like this
 
@@ -91,7 +85,7 @@ npm run build && npm run start   # binds 127.0.0.1:3000
 
 ### Bring your own materials
 
-Your English isn't only in Cambridge books — it's in PDFs you saved, podcast episodes, interview recordings, articles in Word. Drop any of it into the Library: PDF, Word, text, Markdown, subtitles, a photo of a page, an MP3 you recorded. It becomes a real learning resource — analysed, deduped (full-text fingerprint), and wired straight into the same daily loop as the built-in corpus. Everything runs locally; nothing is uploaded anywhere.
+Bring PDFs, Word documents, text, Markdown, subtitles, images or recordings into the Library. Imported text is deduplicated by a full-text fingerprint. Imported files and learning records are stored locally. If you enable live AI, AI features send the content needed for the task to your configured provider.
 
 ### The environments
 
@@ -104,44 +98,28 @@ Your English isn't only in Cambridge books — it's in PDFs you saved, podcast e
 | **Speaking** | Your external coach; the workspace stores what happened and feeds it back into the loop |
 | **Review** | "Think first" — produce from memory, never flip flashcards |
 
-### Corpus (v1-corpus-complete)
+### Corpus snapshot (v1-corpus-complete)
 
-Listening **249 sections / 2267 questions** (Cambridge 5–20, transcript-verified) · Reading **234 exams / 3147 questions** · Writing **T1 315 + T2 259** · 37 bilingual model essays · 657 graded contents · 8413 vocabulary entries · 23 contrast grammar patterns. All importers idempotent (`npm run db:*`). Third-party material is personal-use only.
+At that release: Listening **249 sections / 2267 questions** (Cambridge 5–20, transcript-verified) · Reading **234 exams / 3147 questions** · Writing **T1 315 + T2 259** · 37 bilingual model essays · 657 graded contents · 8413 vocabulary entries · 23 contrast grammar patterns. Your local corpus depends on which importers you ran. Third-party material is personal-use only.
 
 ### Everyday commands
 
 | Command | What it does |
 |---|---|
 | `npm run dev` | dev server on 127.0.0.1:3000 |
+| `npm run build && npm run start` | build and serve this checkout on 127.0.0.1:3000 |
 | `scripts\start-windows.bat` | double-click launcher (Windows): serves the last build with this folder's `data\` on 127.0.0.1:3000 |
-| `npm run verify:all` | full gate: 40+ suites (lint, tsc, every product/security/data regression) |
-| `node scripts/with-test-db.mjs npm run verify:all` | the same gate on an **isolated snapshot** of the database — the sanctioned way; the pre-push hook and CI use exactly this, and CI then runs `npm run build` |
-| `npm run db:migrate` | apply versioned migrations (refuses `data/app.db` without `--yes-production`; snapshots first — see [docs/migrations.md](./docs/migrations.md)) |
-| `npm run db:push` | schema push for **throwaway** databases only — guarded, refuses an existing `data/app.db` |
-
-### Data safety contract
-
-- Automated gates **can never write the production database**: they run on a WAL-consistent `VACUUM INTO` snapshot with `IELTS_ENFORCE_TEST_ISOLATION` enforced at the db layer — a gate that loses its isolation setting refuses to run instead of silently landing on `data/app.db`.
-- Schema evolution is versioned, rehearsed and recoverable: every migration run writes a pre-migration snapshot; rollback = stop the app, copy the snapshot back.
-- Your learning history is an asset: nothing here deletes or rewrites it for "cleanliness".
+| `node scripts/with-test-db.mjs npm run verify:all` | full gate on an isolated database; use the wrapper, not the bare npm script |
 
 ### Under the hood
 
-Next.js 16 (App Router, server actions) · TypeScript · Tailwind v4 · Drizzle + SQLite (local-first, WAL) · zod-validated AI adapter (deterministic Mock offline / any OpenAI-compatible endpoint live, silent fallback) · Web Speech + MediaRecorder · Apple-inspired calm design system, bilingual 中英/沉浸, dark mode.
+Next.js 16 (App Router, Server Actions) · TypeScript · Tailwind v4 · Drizzle + SQLite (local-first, WAL) · Zod-validated AI adapter (live provider with automatic Mock fallback; Mock is practice evidence only) · Web Speech + MediaRecorder · bilingual/immersion modes, dark mode.
 
-### Development workflow (read before your first push)
+### Development workflow
 
-**Every `git push` runs the full gate** (~4–5 min) via the versioned `.githooks/pre-push` hook (`git config core.hooksPath .githooks`) — now always on the isolated gate database. A red gate aborts the push.
+Read [AGENTS.md](./AGENTS.md) first. Enable the versioned pre-push hook in each clone with `git config core.hooksPath .githooks`. The hook runs the isolated gate and aborts on failure. Fix failing checks instead of bypassing the hook. [CI](./.github/workflows/ci.yml) also runs the isolated gate and then builds.
 
-- Push rejected? Fix the failing suite — don't reach for `--no-verify`.
-- `git push` exits with 141 right after `[pre-push] all green.`? That is not the gate: GitHub closed the idle SSH connection while the gate ran. Keep it alive, once per machine: `git config core.sshCommand "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=20"`.
-- One push, one gate run: push master and tags together.
-- The running app is NOT the repo: `npm run start` serves the last `npm run build` — rebuild after changing code.
-- DB importers (`npm run db:*`) write `data/app.db` directly and are outside the gate — every importer carries its own idempotency/count assertions; keep them true.
-
-### Security & backup
-
-Single-user, loopback-only (`127.0.0.1`) · SSRF-guarded AI calls · input gates on every POST route · security headers · daily 09:30 OneDrive backup (git bundle + consistent DB snapshot, 14-day rotation).
+If an SSH push exits with 141 **after** the hook reports all green and the SSH connection was idle, check transport before changing the gate. The repository's existing keepalive workaround is `git config core.sshCommand "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=20"`.
 
 ### Documentation
 
@@ -201,25 +179,19 @@ Single-user, loopback-only (`127.0.0.1`) · SSRF-guarded AI calls · input gates
 
 ### 环境要求与快速开始
 
-Node.js 22（与 CI 一致）· npm · 无外部数据库（内嵌 SQLite）。
+Node.js 22（与 CI 一致）· npm · 内嵌 SQLite。
 
-```bash
-npm install
-npm run db:push && npm run db:seed
-npm run dev            # 开发服务器 127.0.0.1:3000
-```
-
-内置 Mock AI，完全离线可用。要启用真实大模型评分，在**设置 → AI Provider** 填入任意 OpenAI 兼容端点，或在 `.env.local` 设置 `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`（见 [`.env.local.example`](./.env.local.example)）。完整词典语料另需 `npm run db:dict`（需 `data/ecdict.csv`，见下方生产安装）。
-
-生产安装：
+仅在 **新检出的仓库还没有 `data/app.db`** 时初始化：
 
 ```bash
 npm ci
-curl -L -o data/ecdict.csv   https://raw.githubusercontent.com/skywind3000/ECDICT/master/ecdict.csv
-curl -L -o data/lemma.en.txt https://raw.githubusercontent.com/skywind3000/ECDICT/master/lemma.en.txt
-npm run db:push && npm run db:seed && npm run db:dict
-npm run build && npm run start   # 绑定 127.0.0.1:3000
+npm run db:push && npm run db:seed
+npm run dev
 ```
+
+已有工作区就跳过 schema push 和种子导入；库结构有变化时按[数据库迁移](./docs/migrations.md)手册操作。
+
+内置 Mock 支持离线 AI 练习。启用真实评分可在**设置 → AI Provider** 填入公网可达的 OpenAI 兼容端点，或在 `.env.local` 设置 `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`（见 [`.env.local.example`](./.env.local.example)）。导入完整词典时，把 ECDICT 的 `ecdict.csv`、`lemma.en.txt` 放入 `data/`，再在目标工作区运行 `npm run db:dict`；导入器会写入 SQLite。
 
 ### 一天是这样的
 
@@ -230,7 +202,7 @@ npm run build && npm run start   # 绑定 127.0.0.1:3000
 
 ### 自带你的材料
 
-你的英语不只存在于剑桥书里——还有你存的 PDF、播客单集、面试录音、Word 文章。把任何东西拖进资料库：PDF、Word、文本、Markdown、字幕、一页纸的照片、你自己录的 MP3。它会变成真正的学习资源——被分析、全文指纹去重、接入与内置语料完全相同的每日闭环。一切都在本机运行，不上传任何东西。
+可向内容库导入 PDF、Word、文本、Markdown、字幕、图片和录音。导入文本按全文指纹去重。导入文件和学习记录保存在本机；启用在线 AI 后，相关功能会把完成任务所需的内容发给你配置的服务商。
 
 ### 各环境
 
@@ -243,44 +215,28 @@ npm run build && npm run start   # 绑定 127.0.0.1:3000
 | **口语** | 你的外部教练；工作台记录发生了什么并回馈进闭环 |
 | **复习** | "先想后翻"——凭记忆产出，绝不翻卡片 |
 
-### 语料（v1-corpus-complete）
+### 语料快照（v1-corpus-complete）
 
-听力 **249 节 / 2267 题**（剑桥 5–20，逐字稿校验）· 阅读 **234 套 / 3147 题** · 写作 **T1 315 + T2 259** · 37 篇双语范文 · 657 篇分级内容 · 8413 词条 · 23 组对比语法。所有导入器幂等（`npm run db:*`）。第三方材料仅供个人使用。
+该版本记录：听力 **249 节 / 2267 题**（剑桥 5–20，逐字稿校验）· 阅读 **234 套 / 3147 题** · 写作 **T1 315 + T2 259** · 37 篇双语范文 · 657 篇分级内容 · 8413 词条 · 23 组对比语法。本机语料取决于实际导入内容。第三方材料仅供个人使用。
 
 ### 日常命令
 
 | 命令 | 作用 |
 |---|---|
 | `npm run dev` | 开发服务器 127.0.0.1:3000 |
+| `npm run build && npm run start` | 构建并在 127.0.0.1:3000 启动当前工作区 |
 | `scripts\start-windows.bat` | 双击启动器（Windows）：用本目录的 `data\` 在 127.0.0.1:3000 服务上一次构建 |
-| `npm run verify:all` | 完整门禁：40+ 个套件（lint、tsc、全部产品/安全/数据回归） |
-| `node scripts/with-test-db.mjs npm run verify:all` | 在**隔离快照**上跑同一门禁——标准方式；pre-push 钩子与 CI 用的正是它，CI 最后还会跑一次 `npm run build` |
-| `npm run db:migrate` | 应用版本化迁移（对 `data/app.db` 无 `--yes-production` 直接拒绝；先写快照——见 [docs/migrations.md](./docs/migrations.md)） |
-| `npm run db:push` | 仅用于**一次性**数据库——受守卫保护，已存在的 `data/app.db` 会被拒绝 |
-
-### 数据安全契约
-
-- 自动化门禁**永远无法写入生产数据库**：门禁跑在 `VACUUM INTO` 的 WAL 一致性快照上，并在数据库层强制 `IELTS_ENFORCE_TEST_ISOLATION`——任何丢失隔离配置的测试会拒绝运行，而不是静默落到 `data/app.db`。
-- 演进是版本化、可演练、可恢复的：每次迁移先写迁移前快照；回滚 = 停应用、快照拷回。
-- 学习历史是资产：本仓库不会以"整洁"为由删除或改写它。
+| `node scripts/with-test-db.mjs npm run verify:all` | 在隔离数据库运行完整门禁；不要裸跑 npm 脚本 |
 
 ### 技术内幕
 
-Next.js 16（App Router、Server Actions）· TypeScript · Tailwind v4 · Drizzle + SQLite（local-first、WAL）· zod 校验的 AI 适配层（离线确定性 Mock / 任意 OpenAI 兼容端点在线、静默回落）· Web Speech + MediaRecorder · Apple 风格的沉静设计系统、中英双语/沉浸模式、深色模式。
+Next.js 16（App Router、Server Actions）· TypeScript · Tailwind v4 · Drizzle + SQLite（本地优先、WAL）· Zod 校验的 AI 适配层（在线服务失败时自动回落到 Mock，Mock 只用于练习）· Web Speech + MediaRecorder · 中英双语/沉浸模式、深色模式。
 
-### 开发工作流（首次推送前必读）
+### 开发工作流
 
-**每次 `git push` 都会跑完整门禁**（约 4–5 分钟），经由版本化的 `.githooks/pre-push` 钩子（`git config core.hooksPath .githooks`）——现在始终在隔离门禁库上运行。门禁红了推送即中止。
+开发先读 [AGENTS.md](./AGENTS.md)。每个克隆用 `git config core.hooksPath .githooks` 启用仓库的 pre-push 钩子。钩子运行隔离门禁，失败则中止推送；修复失败项，不跳过钩子。[CI](./.github/workflows/ci.yml) 也跑隔离门禁，之后执行构建。
 
-- 推送被拒？修好失败的套件——不要动 `--no-verify` 的念头。
-- `git push` 在 `[pre-push] all green.` 之后以 141 退出？这不是门禁的问题：门禁运行期间 SSH 连接一直空闲，被 GitHub 断开。每台机器设置一次保活即可：`git config core.sshCommand "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=20"`。
-- 一次推送一次门禁：master 和标签一起推。
-- 运行中的应用 ≠ 仓库：`npm run start` 服务的是上一次 `npm run build`——改完代码要重新构建。
-- 数据库导入器（`npm run db:*`）直接写 `data/app.db` 且在门禁之外——每个导入器自带幂等/计数断言，请保持它们为真。
-
-### 安全与备份
-
-单用户、仅回环地址（`127.0.0.1`）· AI 调用 SSRF 防护 · 每个 POST 路由输入门禁 · 安全响应头 · 每天 09:30 OneDrive 备份（git bundle + 一致性数据库快照，14 天轮换）。
+如果 SSH 推送在钩子已报通过后以 141 退出，且期间连接长时间空闲，先排查传输。现有的 SSH 保活处理是 `git config core.sshCommand "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=20"`。
 
 ### 文档
 
