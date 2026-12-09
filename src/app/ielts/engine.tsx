@@ -182,8 +182,8 @@ export function IeltsEngineView() {
 
       {/* Mode explanation */}
       {mode === "exam" && stage === "select" && (
-        <div className="mb-4 rounded-xl bg-[#ff3b30]/[0.05] px-4 py-3 text-[12.5px] leading-relaxed text-ink-2">
-          <b className="text-[#d70015]"><T en="Exam Mode:" zh="考试模式：" /></b>{" "}
+        <div className="mb-4 rounded-xl bg-err/[0.05] px-4 py-3 text-[12.5px] leading-relaxed text-ink-2">
+          <b className="text-err-text"><T en="Exam Mode:" zh="考试模式：" /></b>{" "}
           <T en="Strict timing. No hints. No answers during the test. Results evaluated at the end." zh="严格计时、无提示、中途不显示答案。完成后统一评估。" />
         </div>
       )}
@@ -223,7 +223,7 @@ export function IeltsEngineView() {
       {stage === "task" && task && (
         <div className="mx-auto max-w-3xl space-y-4">
           {mode === "exam" && (
-            <div className="sticky top-[56px] z-20 flex items-center justify-between rounded-xl bg-[#ff3b30] px-4 py-2 text-white">
+            <div className="sticky top-[56px] z-20 flex items-center justify-between rounded-xl bg-err px-4 py-2 text-white">
               <span className="text-[12px] font-semibold"><T en="EXAM MODE" zh="考试模式" /></span>
               <span className="font-mono text-[18px] font-semibold tabular-nums">{mmss}</span>
               <button
@@ -343,12 +343,12 @@ export function IeltsEngineView() {
                   {result.score === null ? <T en="Not graded" zh="未评分" /> : `${result.score}%`}
                 </div>
               </div>
-              <div className="rounded-xl bg-[#34c759]/[0.08] py-3 text-center">
-                <div className="text-[11px] font-semibold uppercase text-[#1f7a37]">
+              <div className="rounded-xl bg-ok/[0.08] py-3 text-center">
+                <div className="text-[11px] font-semibold uppercase text-ok-text">
                   <T en="Expressions Used" zh="表达迁移" />
                 </div>
-                <div className="font-mono text-[22px] font-semibold text-[#1f7a37]">{result.transferResults.length}</div>
-                <div className="text-[10.5px] text-[#1f7a37]/75">
+                <div className="font-mono text-[22px] font-semibold text-ok-text">{result.transferResults.length}</div>
+                <div className="text-[10.5px] text-ok-text/75">
                   <T en="your expressions produced" zh="自主用出的目标表达" />
                 </div>
               </div>
@@ -384,7 +384,7 @@ export function IeltsEngineView() {
                     <span className="w-40 shrink-0 truncate text-ink-2">
                       {bilingual ? (SKILL_LABEL[r.skill] ?? r.skill.replace(/_/g, " ")) : r.skill.replace(/_/g, " ")}
                     </span>
-                    <span className={r.correct ? "text-[#1f7a37]" : "text-[#d70015]"}>{r.correct ? "✓" : "✗"}</span>
+                    <span className={r.correct ? "text-ok-text" : "text-err-text"}>{r.correct ? "✓" : "✗"}</span>
                     {r.note && (
                       <span className="truncate text-[12px] text-ink-3">
                         {bilingual ? translateNote(r.note) : r.note}

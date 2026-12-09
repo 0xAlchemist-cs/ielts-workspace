@@ -1,3 +1,4 @@
+import { btn } from "@/components/ui";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { and, eq, gte, lte } from "drizzle-orm";
@@ -84,7 +85,7 @@ export default async function HomePage() {
           </p>
           <Link
             href="/welcome"
-            className="btn-apple press mt-6 inline-flex h-11 items-center gap-2 rounded-lg px-6 text-[14px] font-medium text-white"
+            className={`${btn.primary} mt-6`}
           >
             <T en="Start the tour" zh="开始导览" />
             <ArrowRight size={15} strokeWidth={2} />
@@ -222,7 +223,7 @@ export default async function HomePage() {
         <div className="mt-7">
           <Link
             href={startHref}
-            className="btn-apple press inline-flex h-11 items-center gap-2 rounded-lg px-6 text-[14px] font-medium text-white"
+            className={btn.primary}
           >
             {allDone ? (
               <T en="All done — see your progress" zh="都完成了 — 看看你的进步" />

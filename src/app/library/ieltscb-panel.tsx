@@ -1,5 +1,6 @@
 "use client";
 
+import { btn } from "@/components/ui";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, CircleAlert, CircleCheck, ExternalLink, Globe, Loader2, TriangleAlert, Upload } from "lucide-react";
@@ -191,7 +192,7 @@ export function IeltscbImport() {
           className="input-base min-w-0 flex-1 text-[13px]"
           spellCheck={false}
         />
-        <button type="button" onClick={parse} disabled={loading || !url.trim()} className="btn-apple press h-[42px] rounded-lg px-5 text-[13.5px] font-medium text-white disabled:opacity-50">
+        <button type="button" onClick={parse} disabled={loading || !url.trim()} className={btn.primary}>
           {loading ? <Loader2 size={15} className="animate-spin" /> : <T en="Parse" zh="解析" />}
         </button>
       </div>
@@ -323,7 +324,7 @@ export function IeltscbImport() {
               type="button"
               onClick={doImport}
               disabled={importing}
-              className="btn-apple press inline-flex h-10 items-center gap-2 rounded-lg px-5 text-[13.5px] font-medium text-white disabled:opacity-50"
+              className={btn.primary}
             >
               {importing ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} strokeWidth={2.4} />}
               <T en={importing ? "Importing…" : "Import"} zh={importing ? "导入中…" : "导入"} />

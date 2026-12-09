@@ -168,6 +168,9 @@ async function main() {
     // empty bank → NOTICE deep-links to Discover, USE-IT gated, finish blocked
     const notice9 = s9.activities.find((a) => a.key === "notice");
     const deep9 = s9.activities.find((a) => a.key === "deep");
+    const materialTitles = s9.activities.filter((activity) => activity.key === "reading" || activity.key === "listening");
+    check("material names appear once; only fallback labels are bilingual", materialTitles.every((activity) =>
+      activity.title.zh === undefined || activity.title.zh !== activity.title.en));
     check("cold start (empty bank): NOTICE routes to Discover", !!notice9 && notice9.href === "/chunks?tab=discover" && notice9.requiresItem === true, JSON.stringify(notice9?.href));
     check("cold start: USE-IT flagged requiresItem", !!deep9 && deep9.requiresItem === true);
     check("cold start: hasItems=false reported", s9.hasItems === false);

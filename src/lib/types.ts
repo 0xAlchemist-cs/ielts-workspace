@@ -20,7 +20,8 @@ export type ErrorCategory =
   | "ielts_specific";
 export type ErrorStatus = "active" | "improving" | "stable" | "resolved";
 export type RetrievalItemType = "chunk" | "vocab" | "grammar" | "error" | "sentence_pattern" | "spoken_pattern";
-export type ReviewMode = "recognition" | "cued_recall" | "production" | "cloze" | "context_transfer" | "audio_retrieval" | "retention_check";
+export const REVIEW_MODES = ["recognition", "cued_recall", "production", "cloze", "context_transfer", "audio_retrieval", "retention_check"] as const;
+export type ReviewMode = (typeof REVIEW_MODES)[number];
 
 /** Retention-specific fields on a retrieval item. */
 export interface RetentionInfo {

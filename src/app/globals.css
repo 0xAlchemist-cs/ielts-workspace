@@ -31,9 +31,10 @@
 
   /* accent — one restrained Apple blue */
   --accent: #0071e3;
-  --accent-hover: #0077ed;
+  --accent-hover: #0066cf;
   --accent-quiet: rgba(0, 113, 227, 0.09);
   --accent-text: #0067c8;
+  --on-accent: #fff;
 
   /* status — used sparingly, state only (muted text variants for quiet use) */
   --success: #34c759;
@@ -90,6 +91,7 @@
   --accent-hover: #3395ff;
   --accent-quiet: rgba(10, 132, 255, 0.13);
   --accent-text: #6aa9ff;
+  --on-accent: #081628;
 
   --success-text: rgba(102, 214, 123, 0.78);
   --warning-text: rgba(255, 191, 92, 0.78);
@@ -126,6 +128,7 @@
   --color-accent-hover: var(--accent-hover);
   --color-accent-quiet: var(--accent-quiet);
   --color-accent-text: var(--accent-text);
+  --color-on-accent: var(--on-accent);
 
   --color-ok: var(--success);
   --color-warn: var(--warning);
@@ -352,6 +355,47 @@ select:focus {
   background: var(--surface);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+.modal {
+  position: fixed;
+  color: var(--text-1);
+  max-height: calc(100dvh - 2rem);
+  overscroll-behavior: contain;
+}
+
+.modal::backdrop {
+  background: rgb(0 0 0 / 32%);
+}
+
+html:has(.modal[open]) {
+  overflow: hidden;
+}
+
+.modal-drawer {
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: 100%;
+  max-height: 100dvh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.modal-nav {
+  inset: 0 auto 0 0;
+  margin: 0;
+  height: 100dvh;
+  max-height: 100dvh;
+  max-width: calc(100vw - 2rem);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .modal-drawer[open] {
+    animation: drawer-enter var(--dur-base) var(--ease-out);
+  }
+  @keyframes drawer-enter {
+    from { transform: translateX(1rem); opacity: 0; }
+  }
 }
 
 /* ── Buttons — flat accent, hairline feedback, no gradients ───────────────── */

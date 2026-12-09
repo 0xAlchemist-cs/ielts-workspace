@@ -3,8 +3,9 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, Check, Trash2 } from "lucide-react";
+import { Modal } from "@/components/motion";
 import { T } from "@/components/i18n";
-import { btn } from "@/components/ui";
+import { btn, RequestFeedback } from "@/components/ui";
 import { plural } from "@/lib/plural";
 import { deleteImportsAction } from "./import-actions";
 
@@ -37,6 +38,8 @@ export function ImportsManager({
   const [filter, setFilter] = useState<"all" | "ready" | "attention">("all");
   const [confirming, setConfirming] = useState<number | "all" | null>(null);
   const [pending, start] = useTransition();
+  const [deleteFailed, setDeleteFailed] = useState(false);
+  const close = () => { setConfirming(null); setDeleteFailed(false); };
   const router = useRouter();
   const selectedFile = typeof confirming === "number" ? rows.find((row) => row.id === confirming) : null;
 
@@ -55,9 +58,20 @@ export function ImportsManager({
 
   const doDelete = () => {
     start(async () => {
-      await deleteImportsAction(typeof confirming === "number" ? confirming : undefined);
-      setConfirming(null);
+      setDeleteFailed(false);
+      try {
+        const result = await deleteImportsAction(typeof confirming === "number" ? confirming : undefined);
+        if (!result.ok) {
+          setDeleteFailed(true);
+          return;
+        }
+      } catch {
+        setDeleteFailed(true);
+        return;
+      }
+      close();
       router.refresh();
+      requestAnimationFrame(() => document.getElementById("file-import-trigger")?.focus());
     });
   };
 
@@ -79,7 +93,7 @@ export function ImportsManager({
               type="button"
               onClick={() => setFilter(f)}
               className={`press rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors duration-150 ${
-                filter === f ? "bg-accent text-white" : "bg-surface-2 text-ink-2 hover:text-ink"
+                filter === f ? "bg-accent text-on-accent" : "bg-surface-2 text-ink-2 hover:text-ink"
               }`}
             >
               {f === "all" ? <T en="All" zh="全部" /> : f === "ready" ? <T en="Ready" zh="可学" /> : <T en="Needs attention" zh="需注意" />}
@@ -131,7 +145,7 @@ export function ImportsManager({
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4">
-        <button type="button" onClick={() => setConfirming("all")} className={`${btn.ghost} h-9 px-3.5 text-[12.5px] text-[#d70015]`}>
+        <button type="button" onClick={() => setConfirming("all")} className={`${btn.ghost} h-9 px-3.5 text-[12.5px] text-err-text`}>
           <Trash2 size={13} strokeWidth={2} className="mr-1.5" />
           <T en="Remove all uploaded files" zh="移除全部上传文件" />
         </button>
@@ -140,38 +154,35 @@ export function ImportsManager({
         </span>
       </div>
 
-      {confirming !== null && (
-        <div className="enter fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={() => !pending && setConfirming(null)}>
-          <div role="alertdialog" aria-modal="true" aria-labelledby="remove-upload-title" aria-describedby="remove-upload-description"
-            className="w-full max-w-sm rounded-2xl bg-surface p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <h4 id="remove-upload-title" className="text-[16px] font-semibold text-ink">
-              {confirming === "all" ? <T en="Remove all uploaded files?" zh="移除全部上传文件？" />
-              : <T en="Remove this uploaded file?" zh="移除这个上传文件？" />}
-            </h4>
-            {selectedFile && <p className="mt-2 break-words text-[13px] font-medium text-ink">{selectedFile.fileName}</p>}
-            <p id="remove-upload-description" className="mt-2 text-[13px] leading-relaxed text-ink-2">
-              <T
-                en="This deletes the selected files from storage. Shared materials and learning history are kept. Removed recordings can no longer play."
-                zh="所选文件会从存储中移除。共享材料和学习历史会保留；移除的录音将无法播放。"
-              />
-            </p>
-            <div className="mt-5 flex justify-end gap-2.5">
-              <button type="button" onClick={() => setConfirming(null)} disabled={pending} className={btn.secondary}>
-                <T en="Cancel" zh="取消" />
-              </button>
-              <button
-                type="button"
-                onClick={doDelete}
-                disabled={pending}
-                className={`${btn.primary} bg-[#ff3b30] hover:bg-[#e5342a]`}
-                style={{ backgroundColor: "#ff3b30" }}
-              >
-                <T en={pending ? "Removing…" : "Remove"} zh={pending ? "移除中…" : "移除"} />
-              </button>
-            </div>
-          </div>
+      <Modal open={confirming !== null} onClose={close} closeLocked={pending}
+        role="alertdialog" aria-labelledby="remove-upload-title" aria-describedby="remove-upload-description"
+        className="enter m-auto w-[calc(100%-2rem)] max-w-sm rounded-modal bg-surface p-6 shadow-pop">
+        <h4 id="remove-upload-title" className="text-[16px] font-semibold text-ink">
+          {confirming === "all" ? <T en="Remove all uploaded files?" zh="移除全部上传文件？" />
+          : <T en="Remove this uploaded file?" zh="移除这个上传文件？" />}
+        </h4>
+        {selectedFile && <p className="mt-2 break-words text-[13px] font-medium text-ink">{selectedFile.fileName}</p>}
+        <p id="remove-upload-description" className="mt-2 text-[13px] leading-relaxed text-ink-2">
+          <T
+            en="This deletes the selected files from storage. Shared materials and learning history are kept. Removed recordings can no longer play."
+            zh="所选文件会从存储中移除。共享材料和学习历史会保留；移除的录音将无法播放。"
+          />
+        </p>
+        {deleteFailed && <RequestFeedback error message={{ en: "Could not remove the upload. Try again.", zh: "无法移除上传文件，请重试。" }} />}
+        <div className="mt-5 flex justify-end gap-2.5">
+          <button data-initial-focus type="button" onClick={close} disabled={pending} className={btn.secondary}>
+            <T en="Cancel" zh="取消" />
+          </button>
+          <button
+            type="button"
+            onClick={doDelete}
+            disabled={pending}
+            className={btn.dangerConfirm}
+          >
+            <T en={pending ? "Removing…" : "Remove"} zh={pending ? "移除中…" : "移除"} />
+          </button>
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

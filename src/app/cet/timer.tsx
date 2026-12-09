@@ -71,7 +71,7 @@ export function SectionTimer({
   return (
     <div
       className={`flex items-center justify-between rounded-xl px-4 py-2.5 ${
-        danger ? "bg-[#ff3b30]/[0.08]" : warn ? "bg-[#ff9f0a]/[0.08]" : "bg-surface-2"
+        danger ? "bg-err/[0.08]" : warn ? "bg-warn/[0.08]" : "bg-surface-2"
       }`}
     >
       <span className="text-[13.5px] font-semibold text-ink">

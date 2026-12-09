@@ -1,3 +1,4 @@
+import { btn } from "@/components/ui";
 import Link from "next/link";
 import { ArrowDown, FileUp, Globe, Headphones, Layers, Mic, PenLine } from "lucide-react";
 import { T } from "@/components/i18n";
@@ -89,7 +90,7 @@ export function ExternalPractice() {
             href={IELTSCB_READING_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="btn-apple press inline-flex h-10 items-center gap-2 rounded-lg px-4.5 text-[13.5px] font-medium text-white"
+            className={btn.primary}
           >
             <Globe size={14} />
             <T en="去做真题" zh="去做真题" />

@@ -2,9 +2,25 @@
 
 import { useRef, useState } from "react";
 import type { ReviewMode } from "@/lib/types";
-import type { submitRetentionReview } from "@/server/services/retention";
+import { z } from "zod";
 
-export type ReviewAnswer = NonNullable<ReturnType<typeof submitRetentionReview>> & { retryAttemptId?: string };
+const answerSchema = z.object({
+  quality: z.union([z.literal(0), z.literal(3), z.literal(5)]),
+  correct: z.boolean(),
+  verdict: z.string(),
+  targetAnswer: z.string(),
+  missingPieces: z.array(z.string()),
+  isMock: z.boolean(),
+  intervalDays: z.number(),
+  retentionScore: z.number(),
+  strength: z.number(),
+  category: z.enum(["retention_check", "standard"]),
+  isRetentionCheck: z.boolean(),
+  forgettingDetected: z.boolean(),
+  retryAttemptId: z.uuid().optional(),
+});
+
+export type ReviewAnswer = z.infer<typeof answerSchema>;
 
 export function useReviewAnswer() {
   const issued = useRef<{ itemId: number; attempt: Promise<string> } | null>(null);
@@ -18,10 +34,10 @@ export function useReviewAnswer() {
       if (!attemptId) {
         if (issued.current?.itemId !== retrievalItemId) {
           const attempt = fetch("/api/review/queue", {
-            method: "POST", headers, body: JSON.stringify({ retrievalItemId }),
+            method: "POST", headers, body: JSON.stringify({ retrievalItemId }), signal: AbortSignal.timeout(15_000),
           }).then(async (res) => {
             if (!res.ok) throw new Error("Unable to issue a practice card");
-            const entry: { attemptId: string } = await res.json();
+            const entry = z.object({ attemptId: z.uuid() }).parse(await res.json());
             return entry.attemptId;
           });
           issued.current = { itemId: retrievalItemId, attempt };
@@ -29,10 +45,10 @@ export function useReviewAnswer() {
         attemptId = await issued.current.attempt;
       }
       const res = await fetch("/api/review/answer", {
-        method: "POST", headers,
+        method: "POST", headers, signal: AbortSignal.timeout(15_000),
         body: JSON.stringify({ retrievalItemId, mode: card?.mode ?? "production", response, attemptId }),
       });
-      if (res.ok) return await res.json();
+      if (res.ok) return answerSchema.parse(await res.json());
       if (res.status === 409 || res.status === 404) {
         setError({ en: "This card was already submitted or is no longer available. Reload for a fresh card.", zh: "这张卡已提交或不可用，请刷新后重新练习。" });
         return null;

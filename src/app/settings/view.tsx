@@ -13,6 +13,7 @@ import {
   testAIProviderConfigAction,
 } from "@/app/actions";
 import { T } from "@/components/i18n";
+import { Segmented } from "@/components/motion";
 import { btn, inputCls } from "@/components/ui";
 import { applyTheme } from "@/components/theme";
 
@@ -44,41 +45,6 @@ function Row({
         )}
       </div>
       <div className="shrink-0">{children}</div>
-    </div>
-  );
-}
-
-function Segmented<V extends string | number>({
-  options,
-  value,
-  onChange,
-  disabled,
-}: {
-  options: { value: V; label: React.ReactNode; title?: string }[];
-  value: V;
-  onChange: (v: V) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div
-      className={`inline-flex items-center rounded-lg bg-surface-2 p-0.5 transition-opacity duration-150 ${
-        disabled ? "pointer-events-none opacity-60" : ""
-      }`}
-      role="group"
-    >
-      {options.map((o) => (
-        <button
-          key={String(o.value)}
-          type="button"
-          title={o.title}
-          onClick={() => onChange(o.value)}
-          className={`press inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-[12px] font-medium transition-colors duration-150 ${
-            value === o.value ? "bg-surface text-ink shadow-sm" : "text-ink-3 hover:text-ink"
-          }`}
-        >
-          {o.label}
-        </button>
-      ))}
     </div>
   );
 }
@@ -556,7 +522,7 @@ function LearningLevelCard({ level }: { level: string }) {
             </button>
           ))}
           {picked && picked !== level && (
-            <div className="enter rounded-xl bg-[#ff9f0a]/[0.06] px-4 py-3">
+            <div className="enter rounded-xl bg-warn/[0.06] px-4 py-3">
               <p className="text-[12.5px] leading-relaxed text-ink-2">
                 <T
                   en={`Change your level to ${picked}? The materials we recommend and the speaking practice we prepare will adapt. Your learning history stays exactly as it is.`}

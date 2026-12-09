@@ -138,8 +138,8 @@ export function AskTutor({
 
             {/* Action buttons */}
             {result.suggestedPractice && (
-              <div className="rounded-xl bg-[#0071e3]/[0.05] px-4 py-3">
-                <div className="text-[10.5px] font-semibold uppercase text-[#0068d0]">
+              <div className="rounded-xl bg-accent/[0.05] px-4 py-3">
+                <div className="text-[10.5px] font-semibold uppercase text-accent-text">
                   <T en="Practice Now" zh="立即练习" />
                 </div>
                 <p className="mt-0.5 text-[13px] text-ink">{result.suggestedPractice}</p>
@@ -153,7 +153,7 @@ export function AskTutor({
             )}
 
             {result.suggestedErrorBank && (
-              <div className="flex items-center gap-2 rounded-xl bg-[#ff9f0a]/[0.08] px-4 py-2.5">
+              <div className="flex items-center gap-2 rounded-xl bg-warn/[0.08] px-4 py-2.5">
                 <Badge tone="warn">Error Bank</Badge>
                 <span className="text-[12px] text-ink-2">
                   "{result.suggestedErrorBank.wrongForm}" → "{result.suggestedErrorBank.correctForm}" ({result.suggestedErrorBank.category})

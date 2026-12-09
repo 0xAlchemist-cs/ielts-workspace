@@ -101,13 +101,7 @@ export function ActiveReadingLab({
   useEffect(() => {
     if (!focus) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      // overlays (word card, drawers) live in the DOM even when closed —
-      // only defer to one that is actually open and visible
-      const open = [...document.querySelectorAll<HTMLElement>(".fixed.z-40, .fixed.z-50")].some(
-        (el) => el.getAttribute("aria-hidden") !== "true" && el.offsetParent !== null,
-      );
-      if (open) return; // let it take Esc
+      if (e.key !== "Escape" || document.querySelector("dialog[open]")) return;
       setFocus(false);
     };
     window.addEventListener("keydown", onKey);
@@ -121,7 +115,7 @@ export function ActiveReadingLab({
       toast("Not found in this article", "warn");
       return;
     }
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
     el.classList.add("target-flash");
     setTimeout(() => el.classList.remove("target-flash"), 1400);
   };
@@ -190,7 +184,7 @@ export function ActiveReadingLab({
           <h1 className="text-display">{title}</h1>
           <Link
             href={`/listen/${contentId}`}
-            className="mb-1.5 flex shrink-0 items-center gap-1.5 rounded-lg bg-accent-quiet px-2.5 py-1 text-[12px] font-medium text-[#0068d0] transition-colors hover:bg-accent/15"
+            className="mb-1.5 flex shrink-0 items-center gap-1.5 rounded-lg bg-accent-quiet px-2.5 py-1 text-[12px] font-medium text-accent-text transition-colors hover:bg-accent/15"
           >
             <Headphones size={13} strokeWidth={1.9} />
             <T en="Listening mode" zh="听力模式" />
@@ -365,7 +359,7 @@ function TargetsRail({
                   />
                   <button
                     onClick={() => onOpenChunk(c)}
-                    className="press text-left text-[13px] font-semibold text-ink hover:text-[#0068d0]"
+                    className="press text-left text-[13px] font-semibold text-ink hover:text-accent-text"
                   >
                     {c.text}
                   </button>
@@ -414,7 +408,7 @@ function StudyPhase({ targets, onDone }: { targets: LabTarget[]; onDone: () => v
     <div className="enter mx-auto max-w-2xl space-y-4">
       <div className="flex items-center gap-1.5">
         {targets.map((x, i) => (
-          <span key={x.chunkId} className={`h-1.5 flex-1 rounded-full ${i < idx ? "bg-[#34c759]" : i === idx ? "bg-ink" : "bg-black/[0.08]"}`} />
+          <span key={x.chunkId} className={`h-1.5 flex-1 rounded-full ${i < idx ? "bg-ok" : i === idx ? "bg-ink" : "bg-black/[0.08]"}`} />
         ))}
         <span className="ml-2 font-mono text-[12px] text-ink-3">{idx + 1}/{targets.length}</span>
       </div>
@@ -579,8 +573,8 @@ function StudyCard({ target, onNext, last }: { target: LabTarget; onNext: () => 
       )}
 
       {/* STEP 4 — generation */}
-      <div className="rounded-xl border border-[#0071e3]/25 bg-[#0071e3]/[0.04] px-4 py-4">
-        <div className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-[#0068d0]">
+      <div className="rounded-xl border border-accent/25 bg-accent/[0.04] px-4 py-4">
+        <div className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-accent-text">
           Generation · 生成你自己的句子
         </div>
         <p className="mb-2.5 text-[13.5px] font-medium text-ink">
@@ -622,12 +616,12 @@ function StudyCard({ target, onNext, last }: { target: LabTarget; onNext: () => 
               ))}
             </div>
             {verdict.errors.map((e) => (
-              <p key={e.wrong} className="rounded-lg bg-[#ff3b30]/[0.07] px-3 py-2 text-[12.5px] text-ink-2">
+              <p key={e.wrong} className="rounded-lg bg-err/[0.07] px-3 py-2 text-[12.5px] text-ink-2">
                 <span className="line-through text-ink-3">{e.wrong}</span> → <b className="text-ink">{e.correct}</b>
                 <span className="block text-[12px]">{e.explanation}</span>
               </p>
             ))}
-            <p className={`text-[13px] leading-relaxed ${verdict.pass ? "text-[#1e7d34]" : "text-ink-2"}`}>{verdict.feedback}</p>
+            <p className={`text-[13px] leading-relaxed ${verdict.pass ? "text-ok-text" : "text-ink-2"}`}>{verdict.feedback}</p>
             {verdict.pass && (
               <button onClick={onNext} className={`${btn.primary} w-full`}>
                 {last ? "Proceed to Retrieval →" : "Next expression →"}
@@ -650,7 +644,7 @@ function RecallPhase({ targets, onDone }: { targets: LabTarget[]; onDone: () => 
     <div className="enter mx-auto max-w-2xl space-y-4">
       <div className="flex items-center gap-1.5">
         {targets.map((x, i) => (
-          <span key={x.chunkId} className={`h-1.5 flex-1 rounded-full ${i < idx ? "bg-[#34c759]" : i === idx ? "bg-ink" : "bg-black/[0.08]"}`} />
+          <span key={x.chunkId} className={`h-1.5 flex-1 rounded-full ${i < idx ? "bg-ok" : i === idx ? "bg-ink" : "bg-black/[0.08]"}`} />
         ))}
         <span className="ml-2 font-mono text-[12px] text-ink-3">{idx + 1}/{targets.length}</span>
       </div>
@@ -710,7 +704,7 @@ function RecallCard({ target, onNext, last }: { target: LabTarget; onNext: () =>
         </div>
       ) : (
         <div className="space-y-3">
-          <div className={`rounded-xl px-4 py-3 ${zhResult.quality === 5 ? "bg-[#34c759]/[0.09]" : zhResult.quality === 3 ? "bg-[#ff9f0a]/[0.1]" : "bg-[#ff3b30]/[0.07]"}`}>
+          <div className={`rounded-xl px-4 py-3 ${zhResult.quality === 5 ? "bg-ok/[0.09]" : zhResult.quality === 3 ? "bg-warn/[0.1]" : "bg-err/[0.07]"}`}>
             <p className="text-[13.5px] font-semibold text-ink">
               {zhResult.quality === 5 ? "✓" : zhResult.quality === 3 ? "◑" : "✗"} {zhResult.verdict}
             </p>
@@ -750,7 +744,7 @@ function RecallCard({ target, onNext, last }: { target: LabTarget; onNext: () =>
               </div>
             </div>
           ) : (
-            <div className={`rounded-xl px-4 py-3 ${ctxResult ? "bg-[#34c759]/[0.09]" : "bg-black/[0.03]"}`}>
+            <div className={`rounded-xl px-4 py-3 ${ctxResult ? "bg-ok/[0.09]" : "bg-black/[0.03]"}`}>
               {ctxResult ? (
                 <p className="text-[13.5px] text-ink">
                   ✓ Transferable — you used it outside today's article. That's the difference between reciting and owning.
@@ -844,7 +838,7 @@ function SpeakingCard({
           <button
             onClick={() => (rec.state === "listening" ? rec.stop() : rec.start())}
             className={`press rounded-xl px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
-              rec.state === "listening" ? "bg-[#ff3b30] text-white" : "bg-[#0071e3]/10 text-[#0068d0] hover:bg-[#0071e3]/20"
+              rec.state === "listening" ? "bg-err text-white" : "bg-accent/10 text-accent-text hover:bg-accent/20"
             }`}
           >
             {rec.state === "listening" ? "● stop" : "🎤 Speak"}
@@ -891,7 +885,7 @@ function DoneSummary({ targets, minutes }: { targets: LabTarget[]; minutes: numb
   return (
     <div className="enter mx-auto max-w-2xl">
       <div className="card-specular rounded-2xl bg-surface p-8 text-center">
-        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#34c759]/15 text-[22px]">✓</div>
+        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-ok/15 text-[22px]">✓</div>
         <h3 className="text-[19px] font-semibold tracking-[-0.02em] text-ink">Session complete · 本节完成</h3>
         <p className="mt-1.5 text-[13px] text-ink-2">
           <T
@@ -899,7 +893,7 @@ function DoneSummary({ targets, minutes }: { targets: LabTarget[]; minutes: numb
             zh={`${minutes} 分钟 · ${targets.length} 个表达完整走过 注意 → 深度加工 → 造句生成 → 闭卷提取 → 迁移。`}
           />
         </p>
-        <p className="mx-auto mt-3 max-w-md rounded-xl bg-[#34c759]/[0.08] px-4 py-2.5 text-[12.5px] leading-relaxed text-ink-2">
+        <p className="mx-auto mt-3 max-w-md rounded-xl bg-ok/[0.08] px-4 py-2.5 text-[12.5px] leading-relaxed text-ink-2">
           接触 ≠ 学会。今天真正产出过的表达已计入 Active Chunks，并排入明日的闭卷回归——明早它们会在首页等你。
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-2.5">

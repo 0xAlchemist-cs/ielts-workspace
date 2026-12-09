@@ -4,7 +4,7 @@ import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { addWordTargetAction, markStepAction, recordExposureAction, saveVocabAction, logEventAction } from "@/app/actions";
 import { Badge, MockBadge, btn } from "@/components/ui";
-import { Drawer, ElapsedWait, Fold, toast } from "@/components/motion";
+import { Drawer, ElapsedWait, Fold, Modal, toast } from "@/components/motion";
 import { ChineseReveal, SentenceAnalysisView } from "@/components/learn";
 import { T } from "@/components/i18n";
 import { AskTutor } from "@/components/ask-tutor";
@@ -170,7 +170,7 @@ export function ArticlePhase({
             Sentence Analysis
             <button
               onClick={() => { setTutorQuestion(`Explain this sentence: "${drawerSentence?.text}"`); setTutorOpen(true); }}
-              className="press rounded-lg bg-[#0071e3]/10 px-2 py-0.5 text-[10.5px] font-medium text-[#0068d0]"
+              className="press rounded-lg bg-accent/10 px-2 py-0.5 text-[10.5px] font-medium text-accent-text"
             >
               🤖 <T en="Ask Tutor" zh="问导师" />
             </button>
@@ -244,24 +244,21 @@ function SentenceSpan({
         const hit = hits.get(i);
         const mark = hit ? (hit.hit.selected ? " word-target-on" : " word-target") : "";
         return (
-          <span
-            key={i}
-            className={cls + mark}
-            data-t={hit?.isFirst ? hit.hit.id : undefined}
-            onClick={
-              interactive
-                ? (e) => onWordClick(word, (e.target as HTMLElement).getBoundingClientRect())
-                : undefined
-            }
-          >
-            {part}
-          </span>
+          interactive ? (
+            <button type="button" key={i} className={cls + mark} tabIndex={-1}
+              data-t={hit?.isFirst ? hit.hit.id : undefined}
+              onClick={(e) => {
+                e.currentTarget.focus({ preventScroll: true });
+                onWordClick(word, e.currentTarget.getBoundingClientRect());
+              }}>{part}</button>
+          ) : <span key={i} className={cls + mark} data-t={hit?.isFirst ? hit.hit.id : undefined}>{part}</span>
         );
       })}
       <button
         onClick={onAnalyze}
+        aria-label="Analyze this sentence"
         title="Analyze this sentence"
-        className="press ml-1 inline-flex translate-y-[1px] items-center justify-center rounded text-[10.5px] text-ink-3 opacity-0 transition-opacity duration-150 group-hover/s:opacity-100 hover:bg-black/[0.06] hover:text-ink"
+        className="press ml-1 inline-flex translate-y-[1px] items-center justify-center rounded text-[10.5px] text-ink-3 opacity-0 transition-opacity duration-150 group-hover/s:opacity-100 focus-visible:opacity-100 hover:bg-surface-2 hover:text-ink"
         style={{ height: 18, width: 18 }}
       >
         ⌕
@@ -295,15 +292,6 @@ function WordQuickLook({
     mq.addEventListener("change", update);
     return () => mq.removeEventListener("change", update);
   }, []);
-  // Esc closes — matching the esc hint chip
-  useEffect(() => {
-    if (!card) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [card, onClose]);
   const [data, setData] = useState<WordAnalysis | null>(null);
   const [loading, setLoading] = useState(true);
   const [guess, setGuess] = useState("");
@@ -342,25 +330,16 @@ function WordQuickLook({
   const top = flipUp ? Math.max(12, rect.top - estimatedH - 10) : below;
 
   return (
-    <div className="fixed inset-0 z-40" onClick={onClose}>
-      <div
-        className={
-          isDesktop
-            ? "material-panel enter absolute w-[420px] max-w-[calc(100vw-24px)] rounded-2xl px-5 py-4 shadow-pop"
-            : "material-panel enter absolute bottom-5 left-1/2 w-[min(512px,calc(100vw-32px))] -translate-x-1/2 rounded-2xl px-5 py-4"
-        }
-        style={isDesktop ? { left, top } : undefined}
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Modal open onClose={onClose} aria-label={card.word}
+      className={`material-panel enter w-[min(420px,calc(100vw-24px))] rounded-lg px-5 py-4 ${isDesktop ? "inset-auto m-0" : "inset-x-0 top-auto bottom-5 m-auto"}`}
+      style={isDesktop ? { left: Math.max(12, left), top } : undefined}>
         <div className="mb-2 flex items-center justify-between">
           <div className="flex items-baseline gap-2">
             <span className="text-[17px] font-semibold tracking-[-0.015em] text-ink">{card.word}</span>
             {data && <Badge tone="neutral">{data.cefr}</Badge>}
             {data?.isMock && <MockBadge />}
           </div>
-          <button onClick={onClose} className="press rounded-full bg-surface-2 px-2 py-0.5 text-[12px] text-ink-2 hover:bg-line">
-            esc
-          </button>
+          <button type="button" onClick={onClose} className={btn.ghost}><T en="Close" zh="关闭" /></button>
         </div>
 
         <p className="mb-3 rounded-lg bg-black/[0.03] px-3 py-2 text-[12px] italic leading-relaxed text-ink-2">
@@ -371,12 +350,12 @@ function WordQuickLook({
           <div className="space-y-2.5">
             <p className="text-[13.5px] font-medium text-ink">
               <T
-                en={<>What do you think <span className="font-semibold text-[#0068d0]">“{card.word}”</span> means here? Guess first.</>}
-                zh={<>你觉得 <span className="font-semibold text-[#0068d0]">“{card.word}”</span> 在这里是什么意思？先猜一猜。</>}
+                en={<>What do you think <span className="font-semibold text-accent-text">“{card.word}”</span> means here? Guess first.</>}
+                zh={<>你觉得 <span className="font-semibold text-accent-text">“{card.word}”</span> 在这里是什么意思？先猜一猜。</>}
               />
             </p>
             <input
-              autoFocus
+              data-initial-focus
               value={guess}
               onChange={(e) => setGuess(e.target.value)}
               placeholder="用中文或英文写下你的猜测（your guess — EN or 中文）"
@@ -422,10 +401,10 @@ function WordQuickLook({
             {guess.trim() && (
               <div className="flex items-center gap-2 text-[12px]">
                 <span className="text-ink-3"><T en="Was your guess close?" zh="猜得接近吗？" /></span>
-                <button onClick={() => toast("Close guesses mean strong context skills — that's the skill", "success")} className="press rounded-md bg-[#34c759]/15 px-2 py-0.5 font-medium text-[#1e7d34]">
+                <button onClick={() => toast("Close guesses mean strong context skills — that's the skill", "success")} className="press rounded-md bg-ok/15 px-2 py-0.5 font-medium text-ok-text">
                   <T en="✓ close" zh="✓ 接近" />
                 </button>
-                <button onClick={() => toast("Noted — this word goes in with a fresh tag", "warn")} className="press rounded-md bg-[#ff9f0a]/15 px-2 py-0.5 font-medium text-[#a06400]">
+                <button onClick={() => toast("Noted — this word goes in with a fresh tag", "warn")} className="press rounded-md bg-warn/15 px-2 py-0.5 font-medium text-warn-text">
                   <T en="✗ not really" zh="✗ 不太对" />
                 </button>
               </div>
@@ -445,7 +424,7 @@ function WordQuickLook({
             <ChineseReveal text={data?.meaningZh ?? ""} label="Chinese 释义" />
             <div className="flex flex-wrap items-center gap-2 pt-1">
               {addedTarget ? (
-                <span className="text-[12px] font-medium text-[#1e7d34]">
+                <span className="text-[12px] font-medium text-ok-text">
                   <T en="✓ In today's targets" zh="✓ 已加入今日靶表达" />
                 </span>
               ) : (
@@ -479,7 +458,7 @@ function WordQuickLook({
                 )
               )}
               {saved ? (
-                <span className="text-[12px] font-medium text-[#1e7d34]">✓ 已在词汇库</span>
+                <span className="text-[12px] font-medium text-ok-text">✓ 已在词汇库</span>
               ) : (
                 <button
                   disabled={pending}
@@ -498,8 +477,7 @@ function WordQuickLook({
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -523,7 +501,7 @@ function ChunkGuessPanel({ chunk }: { chunk: RailTarget }) {
 
   return (
     <div className="space-y-5">
-      <div className="rounded-xl bg-[#0071e3]/[0.05] px-4 py-3">
+      <div className="rounded-xl bg-accent/[0.05] px-4 py-3">
         <div className="text-[15px] font-semibold text-ink">{chunk.text}</div>
         <p className="mt-1.5 text-[12.5px] italic text-ink-2">“{chunk.examples[0] ?? "—"}”</p>
       </div>
@@ -532,8 +510,8 @@ function ChunkGuessPanel({ chunk }: { chunk: RailTarget }) {
         <div className="space-y-2.5">
           <p className="text-[13.5px] font-medium text-ink">
             <T
-              en={<>From the sentence above — what do you think <span className="font-semibold text-[#0068d0]">“{chunk.text}”</span> means and why is it used here?</>}
-              zh={<>结合上面的句子——你觉得 <span className="font-semibold text-[#0068d0]">“{chunk.text}”</span> 是什么意思？为什么这里用它？</>}
+              en={<>From the sentence above — what do you think <span className="font-semibold text-accent-text">“{chunk.text}”</span> means and why is it used here?</>}
+              zh={<>结合上面的句子——你觉得 <span className="font-semibold text-accent-text">“{chunk.text}”</span> 是什么意思？为什么这里用它？</>}
             />
           </p>
           <textarea
@@ -565,7 +543,7 @@ function ChunkGuessPanel({ chunk }: { chunk: RailTarget }) {
               <span className="text-ink-3"><T en="Your guess:" zh="你的猜测：" /></span> {guess}
             </div>
           )}
-          <div className="rounded-xl bg-[#34c759]/[0.08] px-4 py-3">
+          <div className="rounded-xl bg-ok/[0.08] px-4 py-3">
             <p className="text-[13.5px] leading-relaxed text-ink">{chunk.meaningEn}</p>
             <div className="mt-1.5">
               <ChineseReveal text={chunk.meaningZh} />

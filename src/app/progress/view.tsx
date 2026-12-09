@@ -1,5 +1,6 @@
 "use client";
 
+import { btn } from "@/components/ui";
 import Link from "next/link";
 import { ArrowRight, BookOpen, Check, Headphones, PenLine, RotateCcw, Sparkles, TrendingUp } from "lucide-react";
 import { T, useBilingual } from "@/components/i18n";
@@ -198,7 +199,7 @@ export function ProgressView({ story, plan, charts }: { story: LearningStory; pl
             )}
             <Link
               href="/review"
-              className="btn-apple press mt-4 inline-flex h-11 items-center gap-2 rounded-lg px-5 text-[14px] font-medium text-white"
+              className={`${btn.primary} mt-4`}
             >
               <T en="Start review" zh="开始复习" />
               <ArrowRight size={15} strokeWidth={2} />

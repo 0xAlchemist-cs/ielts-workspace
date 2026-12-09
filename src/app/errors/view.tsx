@@ -210,7 +210,7 @@ function ErrorRow({ e, onToggle, onAskTutor }: { e: ErrorItem; onToggle: () => v
         <div className="flex items-center gap-2.5">
           <span className="font-mono text-[12px] tabular-nums text-ink-3">×{e.occurrenceCount}</span>
           {e.source === "ai" && <Badge tone="neutral">AI-spotted</Badge>}
-          <button onClick={onToggle} className={`${btn.ghost} text-[#1e7d34]`}>
+          <button onClick={onToggle} className={`${btn.ghost} text-ok-text`}>
             ✓ killed it
           </button>
         </div>
@@ -222,7 +222,7 @@ function ErrorRow({ e, onToggle, onAskTutor }: { e: ErrorItem; onToggle: () => v
         </Link>
         <button
           onClick={() => onAskTutor(`Why do I keep making the mistake "${e.wrongForm}" instead of "${e.correctForm}"? This has happened ${e.occurrenceCount} times.`)}
-          className={`${btn.ghost} text-[#0068d0]`}
+          className={`${btn.ghost} text-accent-text`}
         >
           🤖 <T en="Ask Tutor why" zh="问导师为什么" />
         </button>

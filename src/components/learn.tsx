@@ -23,7 +23,7 @@ export function SaveChunkButton({
   const [pending, start] = useTransition();
   if (saved) {
     return (
-      <span className={`inline-flex items-center gap-1 text-[12px] font-medium text-[#1e7d34] ${className ?? ""}`}>
+      <span className={`inline-flex items-center gap-1 text-[12px] font-medium text-ok-text ${className ?? ""}`}>
         ✓ In your Chunk Bank
       </span>
     );
@@ -39,7 +39,7 @@ export function SaveChunkButton({
           toast(`Saved "${label}" to Chunk Bank`, "success");
         })
       }
-      className={`press inline-flex items-center gap-1 rounded-lg bg-[#0071e3]/10 px-2.5 py-1 text-[12px] font-semibold text-[#0068d0] transition-colors duration-150 hover:bg-[#0071e3]/20 disabled:opacity-40 ${className ?? ""}`}
+      className={`press inline-flex items-center gap-1 rounded-lg bg-accent/10 px-2.5 py-1 text-[12px] font-semibold text-accent-text transition-colors duration-150 hover:bg-accent/20 disabled:opacity-40 ${className ?? ""}`}
     >
       {pending ? <T en="Saving…" zh="保存中…" /> : <T en="+ Chunk Bank" zh="+ 存入语块库" />}
     </button>
@@ -120,8 +120,8 @@ export function SentenceAnalysisView({
       </div>
 
       {detected.length > 0 && (
-        <div className="rounded-xl bg-[#0071e3]/[0.05] px-4 py-3">
-          <div className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-[#0068d0]">
+        <div className="rounded-xl bg-accent/[0.05] px-4 py-3">
+          <div className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-accent-text">
             <T en="Worth storing — one click to your Chunk Bank" zh="值得存 —— 一键进你的语块库" />
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -134,7 +134,7 @@ export function SentenceAnalysisView({
                   <CustomChunkSaver text={c} />
                 )}
                 {onDeepDive && (
-                  <button onClick={() => onDeepDive(c)} className="press text-[12px] font-medium text-[#0068d0] hover:underline">
+                  <button onClick={() => onDeepDive(c)} className="press text-[12px] font-medium text-accent-text hover:underline">
                     <T en="deep dive →" zh="深入 →" />
                   </button>
                 )}
@@ -178,7 +178,7 @@ export function ChineseReveal({ text, label = "中文" }: { text: string; label?
 export function CustomChunkSaver({ text }: { text: string }) {
   const [pending, start] = useTransition();
   const [saved, setSaved] = useState(false);
-  if (saved) return <span className="text-[12px] font-medium text-[#1e7d34]">✓ saved</span>;
+  if (saved) return <span className="text-[12px] font-medium text-ok-text">✓ saved</span>;
   return (
     <button
       disabled={pending}
@@ -189,7 +189,7 @@ export function CustomChunkSaver({ text }: { text: string }) {
           toast(`Saved "${text}"`, "success");
         })
       }
-      className="press rounded-lg bg-[#0071e3]/10 px-2.5 py-1 text-[12px] font-semibold text-[#0068d0] transition-colors duration-150 hover:bg-[#0071e3]/20 disabled:opacity-40"
+      className="press rounded-lg bg-accent/10 px-2.5 py-1 text-[12px] font-semibold text-accent-text transition-colors duration-150 hover:bg-accent/20 disabled:opacity-40"
     >
       {pending ? <T en="Saving…" zh="保存中…" /> : <T en="+ Chunk Bank" zh="+ 存入语块库" />}
     </button>

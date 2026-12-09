@@ -16,7 +16,7 @@ import type { MissionPlan } from "@/lib/types";
 export interface SessionActivity {
   key: string;
   type: string;
-  title: { en: string; zh: string };
+  title: { en: string; zh?: string };
   desc: { en: string; zh: string };
   href: string;
   minutes: number;
@@ -58,7 +58,7 @@ function buildActs(plan: MissionPlan, examProfile: string, hasItems: boolean): S
   if (plan.reading.contentId && plan.reading.status !== "skipped") {
     acts.push({
       key: "reading", type: "reading",
-      title: { en: plan.reading.title || "Read this article", zh: plan.reading.title || "读这篇文章" },
+      title: plan.reading.title ? { en: plan.reading.title } : { en: "Read this article", zh: "读这篇文章" },
       desc: { en: "Read naturally — no test yet.", zh: "自然地读——现在还不考你。" },
       href: `/read/${plan.reading.contentId}`,
       minutes: plan.reading.minutes || 8,
@@ -69,7 +69,7 @@ function buildActs(plan: MissionPlan, examProfile: string, hasItems: boolean): S
   if (!lite && plan.listening.contentId && plan.listening.status !== "skipped") {
     acts.push({
       key: "listening", type: "listening",
-      title: { en: plan.listening.title || "Listen to this", zh: plan.listening.title || "听这段材料" },
+      title: plan.listening.title ? { en: plan.listening.title } : { en: "Listen to this", zh: "听这段材料" },
       desc: { en: "Listen for the overall meaning.", zh: "听大意——谁在说什么、为什么。" },
       href: `/listen/${plan.listening.contentId}`,
       minutes: plan.listening.minutes || 6,

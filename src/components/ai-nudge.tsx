@@ -16,7 +16,7 @@ export function AiNudge({ aiLive }: { aiLive: boolean }) {
   if (aiLive || hidden) return null;
 
   return (
-    <div className="enter mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#ff9f0a]/[0.1] px-5 py-3.5 shadow-[inset_0_0_0_0.5px_rgba(255,159,10,0.3)]">
+    <div className="enter mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-warn/[0.1] px-5 py-3.5 shadow-[inset_0_0_0_0.5px_rgba(255,159,10,0.3)]">
       <div className="min-w-0 text-[12.5px] leading-relaxed text-ink-2">
         <span className="font-semibold text-ink">
           <T en="⚡ Running on offline Mock AI" zh="当前为离线 Mock 模式" />

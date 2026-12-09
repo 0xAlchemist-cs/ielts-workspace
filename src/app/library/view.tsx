@@ -155,17 +155,17 @@ export function LibraryView({
               <Link key={c.id} href={c.type === "reading" ? `/read/${c.id}` : `/listen/${c.id}`}
                 className="press card-specular card-lift group flex items-start gap-4 rounded-2xl bg-surface p-5">
                 <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                  c.type === "reading" ? "bg-[#0071e3]/10" : "bg-[#af52de]/10"
+                  c.type === "reading" ? "bg-accent-quiet text-accent-text" : "bg-[#af52de]/10"
                 }`}>
                   {c.type === "reading" ? (
-                    <svg width="17" height="17" viewBox="0 0 20 20" fill="#0068d0"><path d="M3 4.5A2.5 2.5 0 0 1 5.5 2H9v16H5.5A2.5 2.5 0 0 1 3 15.5v-11zM11 2h3.5A2.5 2.5 0 0 1 17 4.5v11a2.5 2.5 0 0 1-2.5 2.5H11V2z" /></svg>
+                    <svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="M3 4.5A2.5 2.5 0 0 1 5.5 2H9v16H5.5A2.5 2.5 0 0 1 3 15.5v-11zM11 2h3.5A2.5 2.5 0 0 1 17 4.5v11a2.5 2.5 0 0 1-2.5 2.5H11V2z" /></svg>
                   ) : (
                     <svg width="17" height="17" viewBox="0 0 20 20" fill="#8e33c4"><path d="M10 3a7 7 0 0 0-7 7v3.5A2.5 2.5 0 0 0 5.5 16H7v-6H4.5v-.5a5.5 5.5 0 0 1 11 0v.5H13v6h1.5a2.5 2.5 0 0 0 2.5-2.5V10a7 7 0 0 0-7-7z" /></svg>
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-ink group-hover:text-[#0068d0]">{c.title}</h3>
+                    <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-ink group-hover:text-accent-text">{c.title}</h3>
                     {/* V9 honesty: imported-but-unanalyzed material shows no level
                      * badge — the internal estimate never reaches the display */}
                     {c.showLevel && <Badge tone="neutral">{c.cefr}</Badge>}
@@ -294,7 +294,7 @@ function AddContentPanel({
           className={`${inputCls} resize-y font-[450] leading-relaxed`}
         />
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <span className={`font-mono text-[12px] ${words < 30 ? "text-[#d70015]" : "text-[#1f7a37]"}`}>{words} words</span>
+          <span className={`font-mono text-[12px] ${words < 30 ? "text-err-text" : "text-ok-text"}`}>{words} words</span>
           <button onClick={analyze} disabled={analyzing || words < 30} className={btn.primary}>
             {analyzing ? <T en="Analyzing…" zh="分析中…" /> : <T en="Analyze content" zh="分析内容" />}
           </button>
@@ -304,7 +304,7 @@ function AddContentPanel({
             </button>
           )}
         </div>
-        {error && <p className="mt-2 text-[12.5px] text-[#d70015]">{error}</p>}
+        {error && <p className="mt-2 text-[12.5px] text-err-text">{error}</p>}
       </div>
 
       {analysis && (
@@ -347,7 +347,7 @@ function AddContentPanel({
                   </div>
                   <p className="mt-1 text-[12.5px] leading-relaxed text-ink-2">{rec.meaningEn}</p>
                   <p className="mt-1 text-[12px] italic leading-relaxed text-ink-3">"{rec.contextSentence.slice(0, 100)}…"</p>
-                  <p className="mt-1.5 text-[12px] leading-relaxed text-[#0068d0]">💡 {rec.whyThis}</p>
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-accent-text">💡 {rec.whyThis}</p>
                 </div>
               ))}
             </div>

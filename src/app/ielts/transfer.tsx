@@ -26,8 +26,8 @@ export function TodayTransfer({
         <span className="text-[12px] text-ink-3">Move today's expressions into exam format</span>
       </div>
 
-      <div className="rounded-xl border border-[#0071e3]/20 bg-[#0071e3]/[0.04] px-5 py-4">
-        <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#0068d0]">
+      <div className="rounded-xl border border-accent/20 bg-accent/[0.04] px-5 py-4">
+        <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-accent-text">
           Speaking Part 2 — cue card
         </div>
         <p className="text-[14.5px] leading-relaxed text-ink">{cueCard}</p>
@@ -47,8 +47,8 @@ export function TodayTransfer({
       </div>
 
       {chunks.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-[#34c759]/[0.07] px-4 py-2.5">
-          <span className="text-[12px] font-semibold text-[#1e7d34]">Bring these with you:</span>
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-ok/[0.07] px-4 py-2.5">
+          <span className="text-[12px] font-semibold text-ok-text">Bring these with you:</span>
           {chunks.map((c) => (
             <span
               key={c.id}

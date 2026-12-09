@@ -144,6 +144,7 @@ export function FileImport({ userLevel }: { userLevel?: string }) {
       <div
         role="button"
         tabIndex={0}
+        id="file-import-trigger"
         aria-label="Import files or a folder"
         onClick={() => !running && fileRef.current?.click()}
         onKeyDown={(e) => {

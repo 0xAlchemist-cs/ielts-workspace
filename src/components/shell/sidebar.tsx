@@ -17,6 +17,7 @@ import {
   Settings,
   Target,
   TrendingUp,
+  X,
 } from "lucide-react";
 import { T } from "@/components/i18n";
 import { lockedRouteOwner } from "@/lib/exam-profiles";
@@ -81,15 +82,13 @@ export function Sidebar({
   examProfile,
   collapsed,
   onToggleCollapsed,
-  mobileOpen,
-  onNavigate,
+  mobileClose,
 }: {
   userName?: string;
   examProfile: "ielts" | "cet4" | "cet6";
   collapsed: boolean;
-  onToggleCollapsed: () => void;
-  mobileOpen: boolean;
-  onNavigate: () => void;
+  onToggleCollapsed?: () => void;
+  mobileClose?: () => void;
 }) {
   const pathname = usePathname();
   // exam-locked engine routes (writing tasks, IELTS practice) have no CET
@@ -120,7 +119,7 @@ export function Sidebar({
       <Link
         key={item.href}
         href={item.href}
-        onClick={onNavigate}
+        onClick={mobileClose}
         title={collapsed ? item.en : undefined}
         aria-current={active ? "page" : undefined}
         className={itemCls(active, secondary)}
@@ -136,24 +135,9 @@ export function Sidebar({
   };
 
   return (
-    <>
-      {/* mobile scrim */}
-      <div
-        aria-hidden={!mobileOpen}
-        onClick={onNavigate}
-        className={`fixed inset-0 z-40 bg-black/25 backdrop-blur-[2px] transition-opacity duration-200 lg:hidden ${
-          mobileOpen ? "opacity-100" : "pointer-events-none opacity-0"
-        }`}
-      />
-
-      {/* the aside is a full-height track (border line reaches the page
-       * bottom); its content column is viewport-tall and sticky, so Settings
-       * stays pinned at the screen bottom regardless of page length */}
-      <aside
-        className={`app-sidebar fixed inset-y-0 left-0 z-50 border-r border-line transition-[width,transform] duration-200 ease-out lg:sticky lg:top-0 lg:translate-x-0 lg:self-stretch ${
-          mobileOpen ? "translate-x-0" : "-translate-x-full"
-        } ${collapsed ? "w-[68px]" : "w-[240px]"}`}
-      >
+    <aside className={mobileClose
+      ? "app-sidebar h-full"
+      : `app-sidebar sticky top-0 hidden self-stretch border-r border-line transition-[width] duration-200 motion-reduce:transition-none lg:block ${collapsed ? "w-[68px]" : "w-[240px]"}`}>
         <div className="flex h-full flex-col lg:h-screen lg:sticky lg:top-0">
         {/* header — collapsed: one centred expand button; expanded: brand + collapse */}
         <div className="flex h-[56px] shrink-0 items-center px-3.5">
@@ -170,19 +154,18 @@ export function Sidebar({
           ) : (
             <>
               <div className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[9px] bg-accent">
-                <span className="text-[12.5px] font-bold tracking-tight text-white">IW</span>
+                <span className="text-[12.5px] font-bold tracking-tight text-on-accent">IW</span>
               </div>
               <div className="min-w-0 pl-3 leading-tight">
                 <div className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-ink">IELTS Workspace</div>
               </div>
               <button
                 type="button"
-                aria-label="Collapse sidebar"
-                title="Collapse sidebar 收起侧栏"
-                onClick={onToggleCollapsed}
-                className="press ml-auto flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-3 transition-colors duration-150 nav-hover hover:text-ink"
+                aria-label={mobileClose ? "Close navigation" : "Collapse sidebar"}
+                onClick={mobileClose ?? onToggleCollapsed}
+                className="press ml-auto flex size-9 items-center justify-center rounded-md text-ink-3 nav-hover hover:text-ink"
               >
-                <PanelLeftClose size={17} strokeWidth={1.8} />
+                {mobileClose ? <X size={18} /> : <PanelLeftClose size={17} strokeWidth={1.8} />}
               </button>
             </>
           )}
@@ -237,7 +220,7 @@ export function Sidebar({
         <div className="shrink-0 p-3 pb-5">
           <Link
             href="/settings"
-            onClick={onNavigate}
+            onClick={mobileClose}
             title={collapsed ? "Settings" : undefined}
             className={`press flex items-center gap-3 rounded-[11px] text-[14px] transition-colors duration-150 ${
               collapsed ? "justify-center px-0 py-[12px]" : "px-3 py-[10px]"
@@ -264,7 +247,6 @@ export function Sidebar({
           )}
         </div>
         </div>
-      </aside>
-    </>
+    </aside>
   );
 }

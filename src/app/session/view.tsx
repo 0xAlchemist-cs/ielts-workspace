@@ -100,7 +100,7 @@ export function SessionView({
           {/* primary: go do the activity in its module */}
           <a
             href={current.href}
-            className="btn-apple press mt-8 inline-flex h-12 items-center gap-2 rounded-lg px-6 text-[15px] font-medium text-white"
+            className={`${btn.primary} mt-8`}
           >
             <T en={`Start · ${current.minutes} min`} zh={`开始 · ${current.minutes} 分钟`} />
             <ArrowRight size={16} strokeWidth={2} />
@@ -170,7 +170,7 @@ export function SessionView({
                     router.refresh();
                   })
                 }
-                className="btn-apple press mt-7 inline-flex h-11 items-center gap-2 rounded-lg px-6 text-[14px] font-medium text-white"
+                className={`${btn.primary} mt-7`}
               >
                 <T en={pending ? "Saving…" : "Continue"} zh={pending ? "保存中…" : "继续"} />
                 {!pending && <ArrowRight size={15} strokeWidth={2} />}
@@ -188,7 +188,7 @@ export function SessionView({
                   router.refresh();
                 })
               }
-              className="btn-apple press mt-7 inline-flex h-11 items-center gap-2 rounded-lg px-6 text-[14px] font-medium text-white"
+              className={`${btn.primary} mt-7`}
             >
               <T en={pending ? "Saving…" : "Finish session"} zh={pending ? "保存中…" : "完成练习"} />
             </button>
@@ -215,7 +215,7 @@ export function SessionView({
           ))}
         </div>
         <div className="mt-7 flex items-center gap-3">
-          <Link href="/" className="btn-apple press inline-flex h-11 items-center gap-2 rounded-lg px-6 text-[14px] font-medium text-white">
+          <Link href="/" className={btn.primary}>
             <T en="Back to Today" zh="回到今日" />
             <ArrowRight size={15} strokeWidth={2} />
           </Link>

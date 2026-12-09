@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Modal } from "@/components/motion";
 import { Sidebar } from "@/components/shell/sidebar";
 import { Topbar } from "@/components/shell/topbar";
-
-/* ── App shell — owns sidebar collapse (persisted) + mobile drawer state ──── */
 
 export function AppShell({
   userName,
@@ -25,6 +24,14 @@ export function AppShell({
     setCollapsed(localStorage.getItem("sb-collapsed") === "1");
   }, []);
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    const closeDesktop = () => { if (desktop.matches) setMobileOpen(false); };
+    desktop.addEventListener("change", closeDesktop);
+    return () => desktop.removeEventListener("change", closeDesktop);
+  }, [mobileOpen]);
+
   const toggleCollapsed = () => {
     setCollapsed((c) => {
       try {
@@ -43,9 +50,12 @@ export function AppShell({
         examProfile={examProfile}
         collapsed={collapsed}
         onToggleCollapsed={toggleCollapsed}
-        mobileOpen={mobileOpen}
-        onNavigate={() => setMobileOpen(false)}
       />
+      <Modal open={mobileOpen} onClose={() => setMobileOpen(false)} aria-label="Navigation"
+        className="modal-nav w-64 rounded-r-lg border-r border-line bg-bg">
+        {mobileOpen && <Sidebar userName={userName} examProfile={examProfile} collapsed={false}
+          mobileClose={() => setMobileOpen(false)} />}
+      </Modal>
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar aiLive={aiLive} examProfile={examProfile} onOpenMobileNav={() => setMobileOpen(true)} />
         <main className="flex-1">

@@ -1,38 +1,44 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Play, X } from "lucide-react";
 import { markStepAction } from "@/app/actions";
-import { btn } from "@/components/ui";
+import { btn, RequestFeedback } from "@/components/ui";
 import { Segmented } from "@/components/motion";
 import { T, useBilingual } from "@/components/i18n";
 import { plural } from "@/lib/plural";
 import { useReviewAnswer, type ReviewAnswer } from "@/hooks/review-answer";
 import { useSpeech } from "@/hooks/speech";
-import type { ReviewMode } from "@/lib/types";
+import { REVIEW_MODES } from "@/lib/types";
+import { z } from "zod";
 
-/* ── Review session — a focused training room, not a quiz dashboard:
- * Header → quiet summary → (folded) session options → ONE item → ONE action.
- * The language item is the visual subject; everything else is tertiary. */
+const queueSchema = z.object({
+  queue: z.array(z.object({
+    attemptId: z.uuid(),
+    retrievalItemId: z.number().int().positive(),
+    itemType: z.string(),
+    mode: z.enum(REVIEW_MODES),
+    prompt: z.string(),
+    options: z.array(z.string()).optional(),
+    clozePrompt: z.string().optional(),
+    clozeAudio: z.string().optional(),
+    teach: z.object({
+      pattern: z.string().optional(),
+      meaningZh: z.string().optional(),
+      examples: z.array(z.string()).optional(),
+      explanation: z.string().optional(),
+    }).optional(),
+    sourceId: z.number().optional(),
+    category: z.string(),
+  })),
+  categories: z.record(z.string(), z.number()),
+  estMinutes: z.number(),
+});
 
-interface QueueItem {
-  attemptId: string;
-  retrievalItemId: number;
-  itemType: string;
-  mode: ReviewMode;
-  prompt: string;
-  expected: string;
-  display: { title: string; meaningEn?: string };
-  options?: string[];
-  clozePrompt?: string;
-  clozeAudio?: string;
-  teach?: { pattern?: string; meaningZh?: string; examples?: string[]; explanation?: string };
-  /** V15.1: for error items — deep link into targeted practice */
-  sourceId?: number;
-  priority?: number;
-  category?: string;
-  reasonDetail?: string;
-}
+type QueueState =
+  | { status: "loading" }
+  | { status: "failed" }
+  | { status: "ready"; data: z.infer<typeof queueSchema> };
 
 type SessionMode = "quick" | "standard" | "deep";
 
@@ -83,10 +89,8 @@ export function ReviewSession({
 }) {
   const [mode, setMode] = useState<SessionMode>("standard");
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const [queue, setQueue] = useState<QueueItem[]>([]);
-  const [categories, setCategories] = useState<Record<string, number>>({});
-  const [estMinutes, setEstMinutes] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [batch, setBatch] = useState<QueueState>({ status: "loading" });
+  const request = useRef<AbortController | null>(null);
   const [idx, setIdx] = useState(0);
   const [response, setResponse] = useState("");
   const [result, setResult] = useState<ReviewAnswer | null>(null);
@@ -97,30 +101,40 @@ export function ReviewSession({
   const { speak } = useSpeech();
   const bilingual = useBilingual();
 
-  const load = useCallback(async (m: SessionMode, opts?: { keepStats?: boolean }) => {
-    setLoading(true);
-    setQueue([]); setIdx(0); setResult(null); setResponse(""); setRetryAttemptId(undefined);
-    // a mode switch starts a fresh session; a batch rollover keeps the tally
-    // so the end-of-session panel reflects everything answered today (V10)
-    if (!opts?.keepStats) setSessionStats({ done: 0, hit: 0 });
-    const res = await fetch(`/api/review/queue?mode=${m}`);
-    const data = await res.json();
-    setQueue(data.queue ?? []);
-    setCategories(data.categories ?? {});
-    setEstMinutes(data.estMinutes ?? 0);
-    setLoading(false);
+  const load = useCallback(async (m: SessionMode, keepStats = false) => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setBatch({ status: "loading" });
+    setIdx(0);
+    setResult(null);
+    setResponse("");
+    setRetryAttemptId(undefined);
+    if (!keepStats) setSessionStats({ done: 0, hit: 0 });
+    try {
+      const res = await fetch(`/api/review/queue?mode=${m}`, {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+      });
+      if (!res.ok) throw new Error("Review queue request failed");
+      const data = queueSchema.parse(await res.json());
+      if (!controller.signal.aborted) setBatch({ status: "ready", data });
+    } catch {
+      if (!controller.signal.aborted) setBatch({ status: "failed" });
+    }
   }, []);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- data-fetching pattern
-    load("standard");
+    void load("standard");
+    return () => request.current?.abort();
   }, [load]);
 
-  const current = queue[idx];
-  const finished = !loading && queue.length === 0;
+  const ready = batch.status === "ready" ? batch.data : null;
+  const current = ready?.queue[idx];
+  const finished = ready !== null && ready.queue.length === 0;
 
   const submit = async (skip = false, directResponse?: string) => {
-    if (!current || submitting) return;
+    if (!current || submitting || (!skip && !(directResponse ?? response).trim())) return;
     setSubmitting(true);
     const grade = await review.submit(current.retrievalItemId, skip ? "" : (directResponse ?? response), {
       attemptId: retryAttemptId ?? current.attemptId,
@@ -136,7 +150,7 @@ export function ReviewSession({
 
   const next = () => {
     setResult(null); setResponse(""); setRetryAttemptId(undefined);
-    if (idx + 1 >= queue.length) { markStepAction("retrieval"); load(mode, { keepStats: true }); }
+    if (ready && idx + 1 >= ready.queue.length) { markStepAction("retrieval"); load(mode, true); }
     else setIdx(idx + 1);
   };
 
@@ -164,9 +178,9 @@ export function ReviewSession({
       </header>
 
       {/* ── Summary — one quiet line, no chips ─────────────────────────────── */}
-      {!loading && queue.length > 0 && idx === 0 && !result && (
+      {ready && ready.queue.length > 0 && idx === 0 && !result && (
         <p className="mt-8 text-[12.5px] text-ink-3">
-          <T en={plural(queue.length, "item")} zh={`${queue.length} 项`} /> · ~{estMinutes} min
+          <T en={plural(ready.queue.length, "item")} zh={`${ready.queue.length} 项`} /> · ~{ready.estMinutes} min
           {atRiskCount > 0 && (
             <span className="text-err-text">
               {" · "}
@@ -175,18 +189,21 @@ export function ReviewSession({
           )}
           {/* V15.2: where the queue came from — one composition line, the
            * system decides the order; the learner never picks a source */}
-          {Object.keys(categories).length > 0 && (
+          {Object.keys(ready.categories).length > 0 && (
             <span className="ml-1 text-ink-3/80">
               {" · "}
-              {Object.entries(categories)
+              {Object.entries(ready.categories)
                 .map(([k, n]) => `${n} ${CATEGORY_QUIET[k]?.[bilingual ? "zh" : "en"] ?? k}`)
                 .join(" · ")}
             </span>
           )}
         </p>
       )}
-      {review.error && !loading && !result && <p role="alert" className="mt-4 text-sm text-err-text"><T {...review.error} /></p>}
-      {loading && <p className="mt-8 text-[13px] text-ink-3"><T en="Building your review queue…" zh="正在生成复习队列…" /></p>}
+      {batch.status === "loading" && <RequestFeedback message={{ en: "Building your review queue…", zh: "正在生成复习队列…" }} />}
+      {batch.status === "failed" && (
+        <RequestFeedback error message={{ en: "Could not load your review queue.", zh: "无法加载复习队列。" }}
+          onRetry={() => load(mode, true)} />
+      )}
 
       {/* ── Session options — folded away: modes and error revenge never
        * compete with the item on screen ──────────────────────────────────── */}
@@ -201,7 +218,7 @@ export function ReviewSession({
           <T en="Session options" zh="会话选项" />
         </button>
         {optionsOpen && (
-          <div className="enter mt-3 flex flex-wrap items-center gap-3">
+          <fieldset disabled={submitting} className="enter mt-3 flex flex-wrap items-center gap-3">
             {/* V15.2: duration presets over the SAME canonical queue — errors,
              * forgetting and retention mix in naturally; no parallel entries */}
             <Segmented<SessionMode>
@@ -213,7 +230,7 @@ export function ReviewSession({
                 { value: "deep", label: <T en="Deep · 30 min" zh="深度 · 30 分钟" /> },
               ]}
             />
-          </div>
+          </fieldset>
         )}
       </div>
 
@@ -254,17 +271,17 @@ export function ReviewSession({
       )}
 
       {/* ── Language item — the one elevated surface ───────────────────────── */}
-      {current && (
+      {ready && current && (
         <div className="enter card-specular mt-10 rounded-card bg-surface px-6 py-8 sm:px-10 sm:py-10">
           {/* position */}
           <div className="flex items-center gap-3">
             <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-surface-2">
               <div
                 className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out"
-                style={{ width: `${queue.length ? ((idx + (result ? 1 : 0)) / queue.length) * 100 : 0}%` }}
+                style={{ width: `${((idx + (result ? 1 : 0)) / ready.queue.length) * 100}%` }}
               />
             </div>
-            <span className="shrink-0 text-[12px] tabular-nums text-ink-3">{idx + 1} / {queue.length}</span>
+            <span className="shrink-0 text-[12px] tabular-nums text-ink-3">{idx + 1} / {ready.queue.length}</span>
           </div>
 
           {/* instruction — a secondary caption, bilingual aware */}
@@ -325,11 +342,11 @@ export function ReviewSession({
                   rows={2}
                   placeholder={bilingual ? "Say it out loud first, then type · 先说出声，再打出来" : "Say it out loud first, then type…"}
                   className="input-base w-full resize-none px-4 py-3 text-[15px]"
-                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } }}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
                 />
               )}
 
-              {/* ── Action — one primary decision ─────────────────────────── */}
+              {review.error && <RequestFeedback error message={review.error} />}
               <div className="mt-5 flex items-center gap-5">
                 {!(current.options && current.options.length >= 2) && (
                   <button onClick={() => submit()} disabled={submitting || !response.trim()} className={btn.primary}>
@@ -410,7 +427,7 @@ export function ReviewSession({
 
               <div>
                 <button onClick={next} className={btn.primary}>
-                  {idx + 1 >= queue.length ? <T en="Load next batch" zh="下一批" /> : <T en="Continue" zh="继续" />}
+                  {idx + 1 >= ready.queue.length ? <T en="Load next batch" zh="下一批" /> : <T en="Continue" zh="继续" />}
                 </button>
               </div>
             </div>

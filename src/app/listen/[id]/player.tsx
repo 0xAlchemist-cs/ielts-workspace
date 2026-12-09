@@ -56,7 +56,7 @@ export function AudioPlayerBar({ c }: { c: AudioController }) {
           onClick={c.toggle}
           disabled={loading}
           aria-label={playing ? "Pause" : "Play"}
-          className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-white shadow-[var(--shadow-button)] disabled:opacity-50"
+          className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent shadow-[var(--shadow-button)] disabled:opacity-50"
         >
           {loading ? (
             <span className="text-[10.5px] font-medium">…</span>

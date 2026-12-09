@@ -1,3 +1,4 @@
+import { btn } from "@/components/ui";
 import Link from "next/link";
 import { T } from "@/components/i18n";
 
@@ -19,7 +20,7 @@ export default function NotFound() {
       <div className="mt-6 flex gap-3">
         <Link
           href="/"
-          className="btn-apple press inline-flex h-10 items-center rounded-lg px-5 text-[13.5px] font-medium text-white"
+          className={btn.primary}
         >
           <T en="Back to Today" zh="回到今日" />
         </Link>

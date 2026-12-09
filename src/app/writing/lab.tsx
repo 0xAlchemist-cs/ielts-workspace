@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Check, ChevronDown, Clock, Lightbulb } from "lucide-react";
 import { markStepAction, saveCustomChunkAction } from "@/app/actions";
-import { MockBadge, btn } from "@/components/ui";
+import { MockBadge, btn, RequestFeedback } from "@/components/ui";
 import { ChineseReveal } from "@/components/learn";
 import { ElapsedWait, Segmented, toast } from "@/components/motion";
 import { T, useBilingual } from "@/components/i18n";
@@ -161,7 +161,7 @@ export function WritingLab({
       <TypeSelector taskType={taskType} onChange={switchType} />
 
       {/* sticky stage journey + session timer (same session-bar pattern as Reading) */}
-      <div className="material-header sticky top-[64px] z-20 -mx-4 mb-6 mt-6 flex items-center gap-3 overflow-x-auto border-b border-line px-4 py-2.5 sm:-mx-7 sm:px-7">
+      <div className="sticky top-14 z-20 -mx-4 mb-6 mt-6 flex items-center gap-3 overflow-x-auto border-b border-line bg-bg px-4 py-2.5 sm:-mx-7 sm:px-7">
         <div className="flex min-w-max items-center">
           {STAGES.map((s, i) => {
             const si = STAGES.findIndex((x) => x.key === stage);
@@ -305,6 +305,9 @@ function EssayFlow({
   const [transferUsed, setTransferUsed] = useState<string[] | null>(null);
   const [savedExpr, setSavedExpr] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [submissionFailed, setSubmissionFailed] = useState(false);
+  const submissionError = submissionFailed && <RequestFeedback error
+    message={{ en: "Could not get writing feedback. Your draft is still here; submit it again.", zh: "暂未收到写作反馈。草稿仍在，可以重新提交。" }} />;
   const [instant, setInstant] = useState<InstantCheck | null>(null);
 
   const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
@@ -324,10 +327,12 @@ function EssayFlow({
     // zero-latency local first-pass — real signals the learner sees the moment
     // they submit, while the examiner reads (CHUNK_DETECT + counts, no AI)
     setInstant(computeInstant(content, focusChunks.map((c) => c.text), targetWords));
+    setSubmissionFailed(false);
     setBusy(true);
     try {
       const res = await fetch("/api/ai/writing", {
         method: "POST",
+        signal: AbortSignal.timeout(180_000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           prompt: overridePrompt ?? effectivePrompt,
@@ -339,7 +344,7 @@ function EssayFlow({
         }),
       });
       const data = await res.json();
-      if (!data.feedback) return;
+      if (!res.ok || !data.feedback) throw new Error("Writing request failed");
       if (overridePrompt !== undefined) {
         // transfer submission — we only need the detection result, not a new stage
         setTransferUsed((data.usedChunkTexts ?? []) as string[]);
@@ -353,6 +358,8 @@ function EssayFlow({
         setRewriteText(content);
         setStage("feedback");
       }
+    } catch {
+      setSubmissionFailed(true);
     } finally {
       setBusy(false);
     }
@@ -528,7 +535,8 @@ function EssayFlow({
           </div>
         )}
 
-        <div className="mt-6 flex items-center gap-5">
+        {submissionError}
+        <div className="mt-6 flex flex-wrap items-center gap-4">
           <button onClick={() => submit(false)} disabled={busy || !text.trim()} className={btn.primary}>
             {busy ? <T en="Evaluating…" zh="评估中…" /> : <T en="Submit for evaluation" zh="提交评估" />}
             {!busy && <ArrowRight size={15} strokeWidth={2} />}
@@ -824,7 +832,8 @@ function EssayFlow({
           </p>
         )}
 
-        <div className="mt-10 flex items-center gap-5">
+        {submissionError}
+        <div className="mt-10 flex flex-wrap items-center gap-4">
           <button onClick={() => submit(true)} disabled={busy || !rewriteText.trim()} className={btn.primary}>
             {busy ? <T en="Re-evaluating…" zh="重新评估中…" /> : <T en="Re-evaluate rewrite" zh="重新评估" />}
           </button>
@@ -871,7 +880,8 @@ function EssayFlow({
               placeholder="3–5 sentences…"
               className="input-base mt-6 w-full px-4 py-3.5 text-[14.5px] leading-relaxed"
             />
-            <div className="mt-6 flex items-center gap-5">
+            {submissionError}
+            <div className="mt-6 flex flex-wrap items-center gap-4">
               <button
                 onClick={() => submit(false, `[Transfer practice] ${transferTask?.prompt ?? ""} — ${instruction}`, transferText)}
                 disabled={busy || wordCount(transferText) < 3}

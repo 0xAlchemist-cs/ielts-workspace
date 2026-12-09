@@ -1,5 +1,6 @@
 "use client";
 
+import { btn } from "@/components/ui";
 import Link from "next/link";
 import { ArrowRight, ChevronRight, Target } from "lucide-react";
 import { T, useBilingual } from "@/components/i18n";
@@ -207,7 +208,7 @@ export function GoalPlanSection({ plan }: { plan: GoalPlan }) {
         {plan.targetBand == null && (
           <Link
             href="/settings"
-            className="press btn-apple mt-5 inline-flex h-10 items-center gap-2 rounded-lg px-4 text-[13.5px] font-medium text-white"
+            className={`${btn.primary} mt-5`}
           >
             <T en="Set a target band" zh="设置目标分数" />
             <ArrowRight size={14} strokeWidth={2} />

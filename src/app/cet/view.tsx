@@ -442,7 +442,7 @@ export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks:
           type="button"
           onClick={() => setMode("learning")}
           className={`press rounded-full px-4 py-1.5 text-[12.5px] font-medium transition-colors duration-150 ${
-            mode === "learning" ? "bg-accent text-white" : "bg-surface-2 text-ink-2 hover:text-ink"
+            mode === "learning" ? "bg-accent text-on-accent" : "bg-surface-2 text-ink-2 hover:text-ink"
           }`}
         >
           <T en="Learning mode" zh="学习模式" />
@@ -454,7 +454,7 @@ export function CetPracticeView({ exam, tasks }: { exam: "cet4" | "cet6"; tasks:
             void startExam();
           }}
           className={`press rounded-full px-4 py-1.5 text-[12.5px] font-medium transition-colors duration-150 ${
-            mode === "exam" ? "bg-accent text-white" : "bg-surface-2 text-ink-2 hover:text-ink"
+            mode === "exam" ? "bg-accent text-on-accent" : "bg-surface-2 text-ink-2 hover:text-ink"
           }`}
         >
           <T en="Exam mode (timed)" zh="考试模式（计时）" />

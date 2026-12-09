@@ -78,26 +78,26 @@ export function Stat({
     <div
       className={`card-specular card-lift rounded-2xl px-4 py-3.5 ${
         tone === "accent"
-          ? "text-white btn-apple"
-          : "bg-white"
+          ? "bg-accent text-on-accent"
+          : "bg-surface"
       }`}
     >
       <div
         className={`text-[10px] font-semibold uppercase tracking-[0.07em] ${
-          tone === "accent" ? "text-white/75" : "text-ink-3"
+          tone === "accent" ? "text-on-accent" : "text-ink-3"
         }`}
       >
         <T en={label} zh={labelZh} />
       </div>
       <div
         className={`mt-1.5 font-mono text-[24px] font-semibold tabular-nums leading-none tracking-[-0.02em] ${
-          tone === "accent" ? "text-white" : "text-ink"
+          tone === "accent" ? "text-on-accent" : "text-ink"
         }`}
       >
         {value}
       </div>
       {sub && (
-        <div className={`mt-1 text-[12px] ${tone === "accent" ? "text-white/75" : "text-ink-3"}`}>{sub}</div>
+        <div className={`mt-1 text-[12px] ${tone === "accent" ? "text-on-accent" : "text-ink-3"}`}>{sub}</div>
       )}
     </div>
   );
@@ -165,7 +165,7 @@ export function SectionTitle({ children, hint }: { children: ReactNode; hint?: s
 
 export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   return (
-    <div className="rounded-2xl border border-dashed border-black/10 bg-white/60 px-6 py-10 text-center">
+    <div className="rounded-2xl border border-dashed border-line bg-surface px-6 py-10 text-center">
       <p className="text-sm font-medium text-ink-2">{title}</p>
       {hint && <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-ink-3">{hint}</p>}
     </div>
@@ -182,10 +182,10 @@ export function ProgressBar({ value, label }: { value: number; label?: string })
           <span className="font-mono tabular-nums">{pct}%</span>
         </div>
       )}
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06]">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
         <div
           className={`h-full rounded-full transition-[width] duration-500 ease-out ${
-            pct >= 70 ? "bg-[#34c759]" : pct >= 40 ? "bg-[#0071e3]" : "bg-[#ff9f0a]"
+            pct >= 70 ? "bg-ok" : pct >= 40 ? "bg-accent" : "bg-warn"
           }`}
           style={{ width: `${pct}%` }}
         />
@@ -221,17 +221,28 @@ export function Sparkline({
   );
 }
 
-/* Button classes — press scale(0.97) comes from .press in globals.css */
+const action = "press inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-[14px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40";
+
 export const btn = {
-  primary:
-    "press btn-apple inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-3 text-[13.5px] font-medium text-white transition-[filter] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40",
-  secondary:
-    "press inline-flex items-center justify-center gap-1.5 rounded-xl bg-surface-2 px-4 py-3 text-[13.5px] font-medium text-ink transition-colors duration-150 hover:bg-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40",
-  ghost:
-    "press inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium text-ink-2 transition-colors duration-150 nav-hover hover:text-ink",
-  danger:
-    "press inline-flex items-center gap-1.5 rounded-xl bg-err/[0.07] px-3 py-2 text-[12.5px] font-medium text-err-text transition-colors duration-150 hover:bg-err/[0.12]",
+  primary: `${action} btn-apple text-on-accent`,
+  secondary: `${action} bg-surface-2 text-ink hover:bg-line`,
+  ghost: "press inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium text-ink-2 transition-colors duration-150 nav-hover hover:text-ink",
+  danger: "press inline-flex items-center gap-1.5 rounded-xl bg-err/[0.07] px-3 py-2 text-[12.5px] font-medium text-err-text transition-colors duration-150 hover:bg-err/[0.12]",
+  dangerConfirm: `${action} bg-err/15 text-err-text hover:bg-err/25`,
 };
+
+export function RequestFeedback({ message, error = false, onRetry }: {
+  message: { en: string; zh: string };
+  error?: boolean;
+  onRetry?: () => void;
+}) {
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-3">
+      <p role={error ? "alert" : "status"} className={`text-sm ${error ? "text-err-text" : "text-ink-2"}`}><T {...message} /></p>
+      {onRetry && <button type="button" className={btn.secondary} onClick={onRetry}><T en="Try again" zh="重试" /></button>}
+    </div>
+  );
+}
 
 export const inputCls =
   "input-base w-full px-3.5 py-3 text-sm";

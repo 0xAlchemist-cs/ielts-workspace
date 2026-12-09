@@ -288,7 +288,7 @@ function FirstListen({ onNext }: { onNext: () => void }) {
               <button
                 onClick={() => (rec.state === "listening" ? rec.stop() : rec.start())}
                 className={`press mt-2 rounded-xl px-3.5 py-2 text-[12.5px] font-medium ${
-                  rec.state === "listening" ? "bg-[#ff3b30] text-white" : "bg-[#0071e3]/10 text-[#0068d0]"
+                  rec.state === "listening" ? "bg-err text-white" : "bg-accent/10 text-accent-text"
                 }`}
               >
                 {rec.state === "listening" ? "● recording… click to stop 点击停止" : "🎤 or speak your answer"}
@@ -515,7 +515,7 @@ function ListenRecall({
 
       {usable.map((t) => (
         <div key={t.chunkId} className="card-specular rounded-2xl bg-white p-6">
-          <div className="flex items-start justify-between gap-3 rounded-xl bg-[#0071e3]/[0.05] px-4 py-3">
+          <div className="flex items-start justify-between gap-3 rounded-xl bg-accent/[0.05] px-4 py-3">
             <p className="text-[15.5px] font-medium leading-relaxed text-ink">{t.cloze}</p>
             <button
               onClick={replay}
@@ -541,7 +541,7 @@ function ListenRecall({
             }}
           />
           {results[t.chunkId] !== undefined && (
-            <p className={`enter mt-2 text-[13px] ${results[t.chunkId] ? "text-[#1f7a37]" : "text-ink-2"}`}>
+            <p className={`enter mt-2 text-[13px] ${results[t.chunkId] ? "text-ok-text" : "text-ink-2"}`}>
               {results[t.chunkId]
                 ? "✓ Retrieved it from sound alone."
                 : `✗ The blank was “${t.text}” — ${t.pattern || t.meaningEn}`}
@@ -792,7 +792,7 @@ function ShadowPhase({ contentId, clips, onNext }: { contentId: number; clips: L
           <button
             onClick={() => (rec.recording ? rec.stop() : rec.start())}
             className={`press inline-flex items-center gap-2 rounded-xl px-4 py-2 text-[13px] font-medium ${
-              rec.recording ? "bg-[#ff3b30] text-white" : "bg-white text-ink shadow-[0_0_0_0.5px_rgba(0,0,0,0.12)]"
+              rec.recording ? "bg-err text-white" : "bg-white text-ink shadow-[0_0_0_0.5px_rgba(0,0,0,0.12)]"
             }`}
           >
             {rec.recording && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />}
@@ -901,13 +901,13 @@ function ListenRetrieval({ targets, onNext }: { targets: ListenTarget[]; onNext:
           {t.clozeAudio && (
             <button
               onClick={() => speak(t.clozeAudio ?? "", 0.9)}
-              className="press rounded-lg bg-[#0071e3]/10 px-3 py-1.5 text-[12px] font-medium text-[#0068d0]"
+              className="press rounded-lg bg-accent/10 px-3 py-1.5 text-[12px] font-medium text-accent-text"
             >
               ▶ <T en="play the situation" zh="播放情境" />
             </button>
           )}
         </div>
-        <p className="rounded-xl bg-[#0071e3]/[0.05] px-4 py-3 text-[16px] font-medium leading-relaxed text-ink">
+        <p className="rounded-xl bg-accent/[0.05] px-4 py-3 text-[16px] font-medium leading-relaxed text-ink">
           {t.cloze ?? t.meaningZh}
         </p>
         {!result ? (
@@ -933,7 +933,7 @@ function ListenRetrieval({ targets, onNext }: { targets: ListenTarget[]; onNext:
           <div className="enter mt-4 space-y-3">
             <div
               className={`rounded-xl px-4 py-3 ${
-                result.quality === 5 ? "bg-[#34c759]/[0.09]" : result.quality === 3 ? "bg-[#ff9f0a]/[0.1]" : "bg-[#ff3b30]/[0.07]"
+                result.quality === 5 ? "bg-ok/[0.09]" : result.quality === 3 ? "bg-warn/[0.1]" : "bg-err/[0.07]"
               }`}
             >
               <p className="text-[13.5px] font-semibold text-ink">
@@ -1033,7 +1033,7 @@ function SpeakingTransfer({ targets, onNext }: { targets: ListenTarget[]; onNext
               <button
                 onClick={() => (rec.state === "listening" ? rec.stop() : rec.start())}
                 className={`press rounded-xl px-3.5 py-2 text-[12.5px] font-medium ${
-                  rec.state === "listening" ? "bg-[#ff3b30] text-white" : "bg-[#0071e3]/10 text-[#0068d0]"
+                  rec.state === "listening" ? "bg-err text-white" : "bg-accent/10 text-accent-text"
                 }`}
               >
                 {rec.state === "listening" ? "● stop 停止" : "🎤 Speak"}
@@ -1089,7 +1089,7 @@ function SessionDone({ targets, onHome }: { targets: ListenTarget[]; onHome: () 
   return (
     <div className="enter mx-auto max-w-2xl">
       <div className="card-specular rounded-2xl bg-white p-8 text-center">
-        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#34c759]/15 text-[22px]">🎧</div>
+        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-ok/15 text-[22px]">🎧</div>
         <h3 className="text-[19px] font-semibold tracking-[-0.02em] text-ink">
           <T en="Listening session complete" zh="听力训练完成" />
         </h3>
@@ -1110,7 +1110,7 @@ function SessionDone({ targets, onHome }: { targets: ListenTarget[]; onHome: () 
             ["Speaking", "口语"],
             ["Retained", "留存"],
           ].map(([en, zh], i) => (
-            <div key={en} className={`rounded-xl px-3 py-2.5 text-center ${i < 7 ? "bg-[#34c759]/[0.09]" : "bg-black/[0.03]"}`}>
+            <div key={en} className={`rounded-xl px-3 py-2.5 text-center ${i < 7 ? "bg-ok/[0.09]" : "bg-black/[0.03]"}`}>
               <div className="text-[12px] font-semibold text-ink">{zh}</div>
               <div className="text-[12px] text-ink-3">{en}</div>
             </div>

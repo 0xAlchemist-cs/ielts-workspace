@@ -271,13 +271,13 @@ export function ProfileView({
       })()}
 
       {fullProfile.weakestLink && (
-        <div className="mb-6 rounded-2xl bg-[#ff3b30]/[0.05] px-6 py-4 shadow-[0_0_0_0.5px_rgba(255,59,48,0.15)]">
-          <div className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[#d70015]">
+        <div className="mb-6 rounded-2xl bg-err/[0.05] px-6 py-4 shadow-[0_0_0_0.5px_rgba(255,59,48,0.15)]">
+          <div className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-err-text">
             <T en="Lowest measured dimension" zh="最低已测维度" />
           </div>
           <p className="mt-1 text-[18px] font-semibold tracking-[-0.02em] text-ink">
             <span className="capitalize">{fullProfile.weakestLink.skill}</span> → {fullProfile.weakestLink.subSkill}
-            <span className="ml-3 font-mono text-[14px] text-[#d70015]">{fullProfile.weakestLink.score}</span>
+            <span className="ml-3 font-mono text-[14px] text-err-text">{fullProfile.weakestLink.score}</span>
           </p>
           <p className="mt-1 text-[12px] leading-relaxed text-ink-2">↳ {fullProfile.weakestLink.evidence}</p>
         </div>
@@ -370,7 +370,7 @@ export function ProfileView({
                 <span className="w-24 shrink-0 text-[12px] font-medium text-ink-2">{t.label}</span>
                 <span className="w-10 text-right font-mono text-[13px] font-semibold text-ink">{t.current}</span>
                 <span className={`w-16 text-right font-mono text-[12px] ${
-                  (t.trend30 ?? 0) > 0 ? "text-[#1f7a37]" : (t.trend30 ?? 0) < 0 ? "text-[#d70015]" : "text-ink-3"
+                  (t.trend30 ?? 0) > 0 ? "text-ok-text" : (t.trend30 ?? 0) < 0 ? "text-err-text" : "text-ink-3"
                 }`}>
                   {t.trend30 === null ? "—" : `${t.trend30 > 0 ? "+" : ""}${t.trend30}/30d`}
                 </span>
@@ -389,16 +389,16 @@ export function ProfileView({
           </p>
         )}
         {trajectory.plateau.length > 0 && (
-          <div className="mt-3 space-y-1.5 rounded-xl bg-[#ff9f0a]/[0.08] px-4 py-3">
-            <div className="text-[10.5px] font-semibold uppercase text-[#9a6200]">Plateau Detected · 检测到平台期</div>
+          <div className="mt-3 space-y-1.5 rounded-xl bg-warn/[0.08] px-4 py-3">
+            <div className="text-[10.5px] font-semibold uppercase text-warn-text">Plateau Detected · 检测到平台期</div>
             {trajectory.plateau.map((p, i) => (
               <p key={i} className="text-[12px] text-ink-2">⚠ {p.detail}</p>
             ))}
           </div>
         )}
         {trajectory.acceleration.length > 0 && (
-          <div className="mt-3 space-y-1.5 rounded-xl bg-[#34c759]/[0.08] px-4 py-3">
-            <div className="text-[10.5px] font-semibold uppercase text-[#1f7a37]">Rapid Improvement · 快速提升</div>
+          <div className="mt-3 space-y-1.5 rounded-xl bg-ok/[0.08] px-4 py-3">
+            <div className="text-[10.5px] font-semibold uppercase text-ok-text">Rapid Improvement · 快速提升</div>
             {trajectory.acceleration.map((a, i) => (
               <p key={i} className="text-[12px] text-ink-2">🚀 {a.detail}</p>
             ))}
@@ -538,7 +538,7 @@ function SkillCard({
                 <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/[0.06]">
                   {s !== null ? (
                     <div
-                      className={`h-full rounded-full ${s >= 70 ? "bg-[#34c759]" : s >= 40 ? "bg-[#0071e3]" : "bg-[#ff3b30]"}`}
+                      className={`h-full rounded-full ${s >= 70 ? "bg-ok" : s >= 40 ? "bg-accent" : "bg-err"}`}
                       style={{ width: `${s}%` }}
                     />
                   ) : (

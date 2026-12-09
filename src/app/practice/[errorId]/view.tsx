@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Check, ChevronDown, Loader2, RotateCcw, X } from "lucide-react";
 import { T } from "@/components/i18n";
+import { btn, RequestFeedback } from "@/components/ui";
 
 /* ── Wrong→Practice flow — WHY → Recall → Transfer → Done. One screen at a
  *    time; the correct form is revealed only AFTER grading. No engine
@@ -28,38 +29,35 @@ interface SubmitResponse {
   next: "transfer" | "done" | "review-queue";
 }
 
-type Phase = "loading" | "recall" | "recall-feedback" | "transfer" | "transfer-feedback" | "done" | "failed";
+type Phase = "loading" | "load-error" | "recall" | "recall-feedback" | "transfer" | "transfer-feedback" | "done" | "failed";
 
 export function WrongPracticeView({ errorId, wrongForm, category }: { errorId: number; wrongForm: string; category: string }) {
   const [session, setSession] = useState<StartResponse | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [answer, setAnswer] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [graded, setGraded] = useState<SubmitResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let alive = true;
+    const controller = new AbortController();
     fetch("/api/wrong-practice/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ errorId }),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
     })
-      .then((r) => r.json())
-      .then((d: StartResponse) => {
-        if (!alive) return;
-        if (d.ok) {
-          setSession(d);
-          setPhase("recall");
-        } else {
-          setError("Could not start this practice.");
-        }
+      .then(async (response) => {
+        const data: StartResponse = await response.json();
+        if (!response.ok || data.ok !== true) throw new Error("Practice request failed");
+        if (controller.signal.aborted) return;
+        setSession(data);
+        setPhase("recall");
       })
-      .catch(() => alive && setError("Could not start this practice."));
-    return () => {
-      alive = false;
-    };
-  }, [errorId]);
+      .catch(() => { if (!controller.signal.aborted) setPhase("load-error"); });
+    return () => controller.abort();
+  }, [errorId, loadAttempt]);
 
   const submitStage = useCallback(
     async (stage: "retrieval" | "transfer") => {
@@ -69,11 +67,12 @@ export function WrongPracticeView({ errorId, wrongForm, category }: { errorId: n
       try {
         const res = await fetch("/api/wrong-practice/submit", {
           method: "POST",
+          signal: AbortSignal.timeout(15_000),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ sessionId: session.sessionId, errorId, stage, response: answer.trim() }),
         });
         const d = await res.json();
-        if (d.ok) {
+        if (res.ok && d.ok === true) {
           setGraded(d as SubmitResponse);
           setPhase(stage === "retrieval" ? "recall-feedback" : "transfer-feedback");
         } else {
@@ -88,14 +87,13 @@ export function WrongPracticeView({ errorId, wrongForm, category }: { errorId: n
     [session, answer, errorId, submitting],
   );
 
-  if (phase === "loading") {
+  if (phase === "loading" || phase === "load-error") {
     return (
-      <div className="mx-auto flex min-h-[50vh] w-full max-w-xl items-center justify-center">
-        {error ? (
-          <p className="text-[13.5px] text-err-text">{error}</p>
-        ) : (
-          <Loader2 size={20} className="animate-spin text-ink-3" />
-        )}
+      <div className="mx-auto w-full max-w-xl">
+        {phase === "load-error" ? (
+          <RequestFeedback error message={{ en: "Could not start this practice.", zh: "无法开始错题练习。" }}
+            onRetry={() => { setPhase("loading"); setLoadAttempt((n) => n + 1); }} />
+        ) : <RequestFeedback message={{ en: "Preparing your practice…", zh: "正在准备错题练习…" }} />}
       </div>
     );
   }
@@ -144,9 +142,9 @@ export function WrongPracticeView({ errorId, wrongForm, category }: { errorId: n
                 type="button"
                 onClick={() => submitStage("retrieval")}
                 disabled={submitting || !answer.trim()}
-                className="btn-apple press mt-4 inline-flex h-11 items-center gap-2 rounded-lg px-5 text-[14px] font-medium text-white disabled:opacity-50"
+                className={`${btn.primary} mt-4`}
               >
-                {submitting ? <Loader2 size={15} className="animate-spin" /> : null}
+                {submitting ? <Loader2 size={15} className="motion-safe:animate-spin" /> : null}
                 <T en="Check" zh="提交" />
               </button>
               {error && <p className="mt-2 text-[12.5px] text-err-text">{error}</p>}
@@ -196,9 +194,9 @@ export function WrongPracticeView({ errorId, wrongForm, category }: { errorId: n
                 type="button"
                 onClick={() => submitStage("transfer")}
                 disabled={submitting || !answer.trim()}
-                className="btn-apple press mt-4 inline-flex h-11 items-center gap-2 rounded-lg px-5 text-[14px] font-medium text-white disabled:opacity-50"
+                className={`${btn.primary} mt-4`}
               >
-                {submitting ? <Loader2 size={15} className="animate-spin" /> : null}
+                {submitting ? <Loader2 size={15} className="motion-safe:animate-spin" /> : null}
                 <T en="Check" zh="提交" />
               </button>
               {error && <p className="mt-2 text-[12.5px] text-err-text">{error}</p>}
@@ -225,7 +223,7 @@ export function WrongPracticeView({ errorId, wrongForm, category }: { errorId: n
             />
           </p>
           <div className="mt-5 flex items-center justify-center gap-4">
-            <Link href="/review" className="btn-apple press inline-flex h-10 items-center rounded-lg px-5 text-[13.5px] font-medium text-white">
+            <Link href="/review" className={btn.primary}>
               <T en="Back to practice" zh="回去练习" />
             </Link>
             <Link href="/errors" className="press text-[13px] font-medium text-ink-3 hover:text-ink">
@@ -249,7 +247,7 @@ export function WrongPracticeView({ errorId, wrongForm, category }: { errorId: n
             />
           </p>
           <div className="mt-5 flex items-center justify-center gap-4">
-            <Link href="/review" className="btn-apple press inline-flex h-10 items-center rounded-lg px-5 text-[13.5px] font-medium text-white">
+            <Link href="/review" className={btn.primary}>
               <T en="Review now" zh="去复习" />
             </Link>
             <Link href="/errors" className="press text-[13px] font-medium text-ink-3 hover:text-ink">
@@ -300,7 +298,7 @@ function RecallFeedback({ graded, onNext }: { graded: SubmitResponse | null; onN
           <button
             type="button"
             onClick={onNext}
-            className="btn-apple press mt-3 inline-flex h-11 items-center gap-2 rounded-lg px-5 text-[14px] font-medium text-white"
+            className={`${btn.primary} mt-3`}
           >
             <T en="New context" zh="新语境" />
             <ArrowRight size={15} strokeWidth={2} />
@@ -347,7 +345,7 @@ function TransferFeedback({ graded, onDone }: { graded: SubmitResponse | null; o
       <button
         type="button"
         onClick={onDone}
-        className="btn-apple press mt-4 inline-flex h-11 items-center gap-2 rounded-lg px-5 text-[14px] font-medium text-white"
+        className={`${btn.primary} mt-4`}
       >
         <T en="Done" zh="完成" />
       </button>

@@ -56,7 +56,7 @@ export function ExpressionAudio({ text, audioUrl }: { text: string; audioUrl?: s
         onClick={toggle}
         aria-label="Listen"
         className={`press inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors duration-150 ${
-          playing ? "bg-accent text-white" : "bg-surface-2 text-ink-2 hover:text-ink"
+          playing ? "bg-accent text-on-accent" : "bg-surface-2 text-ink-2 hover:text-ink"
         }`}
       >
         <Volume2 size={13} strokeWidth={2} />

@@ -274,7 +274,7 @@ function ChunkDetail({ chunk }: { chunk: MyChunk }) {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-xl bg-[#0071e3]/[0.05] px-4 py-3">
+      <div className="rounded-xl bg-accent/[0.05] px-4 py-3">
         <p className="text-[13.5px] leading-relaxed text-ink">{chunk.meaningEn}</p>
         <div className="mt-2"><ChineseReveal text={chunk.meaningZh} /></div>
         <div className="mt-3 flex items-center gap-2">
@@ -298,7 +298,7 @@ function ChunkDetail({ chunk }: { chunk: MyChunk }) {
         </h4>
         <div className="space-y-2">
           {mine.map((s, i) => (
-            <p key={i} className="rounded-lg bg-[#34c759]/[0.08] px-3 py-2 text-[13px] text-ink">✍ {s}</p>
+            <p key={i} className="rounded-lg bg-ok/[0.08] px-3 py-2 text-[13px] text-ink">✍ {s}</p>
           ))}
         </div>
         <div className="mt-2 flex gap-2">

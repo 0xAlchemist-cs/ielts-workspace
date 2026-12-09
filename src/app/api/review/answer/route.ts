@@ -4,11 +4,8 @@ import { getUserIdOrNull } from "@/server/current-user";
 import { submitRetentionReview } from "@/server/services/retention";
 import { consumeServedReview, peekServedReview, recordServedReview } from "@/server/services/served-review";
 import { badRequest, readJsonBody } from "@/lib/request";
-import type { ReviewMode } from "@/lib/types";
+import { REVIEW_MODES } from "@/lib/types";
 
-const REVIEW_MODES: readonly ReviewMode[] = [
-  "recognition", "cued_recall", "production", "cloze", "context_transfer", "audio_retrieval", "retention_check",
-];
 const MAX_RESPONSE_CHARS = 2_000;
 
 export async function POST(req: Request) {
