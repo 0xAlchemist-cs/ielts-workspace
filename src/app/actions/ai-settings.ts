@@ -12,7 +12,8 @@ import { saveCustomChunk } from "@/server/services/bank";
 import { ensureRetrievalItem } from "@/server/services/retrieval";
 import { ieltsQuestionFor, transferPromptFor } from "@/lib/banks";
 import { getAIProviderStatus, invalidateAIConfigCache, loadAIProviderConfig } from "@/lib/ai";
-import { checkPublicHttpUrl } from "@/lib/url-guard";
+import { parsePublicHttpUrl } from "@/lib/url-guard";
+import { postChatCompletions } from "@/lib/ai/providers/openai-compat";
 
 async function upsertConfig(key: string, value: string): Promise<void> {
   await db
@@ -27,11 +28,11 @@ export async function saveAIProviderConfigAction(input: {
   apiKey: string;
   model?: string;
 }): Promise<{ ok: boolean; error?: string }> {
-  const check = await checkPublicHttpUrl(input.baseUrl);
+  const check = parsePublicHttpUrl(input.baseUrl);
   const apiKey = input.apiKey.trim();
   if (!check.ok) return { ok: false, error: check.error };
   if (!apiKey) return { ok: false, error: "API key is empty" };
-  const baseUrl = check.url;
+  const baseUrl = check.url.href.replace(/\/+$/, "");
 
   await upsertConfig("ai_base_url", baseUrl);
   await upsertConfig("ai_api_key", apiKey);
@@ -120,9 +121,9 @@ export async function testAIProviderConfigAction(input?: {
   let useBase = saved.live ? saved.baseUrl : undefined;
   const formBase = input?.baseUrl?.trim();
   if (formBase) {
-    const check = await checkPublicHttpUrl(formBase);
+    const check = parsePublicHttpUrl(formBase);
     if (!check.ok) return { ok: false, message: check.error };
-    useBase = check.url;
+    useBase = check.url.href.replace(/\/+$/, "");
   }
   if (!useBase) return { ok: false, message: "No Base URL configured" };
 
@@ -140,25 +141,18 @@ export async function testAIProviderConfigAction(input?: {
   const model = input?.model?.trim() || saved.model || "glm-4.6";
 
   try {
-    const res = await fetch(`${useBase}/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${resolvedKey}` },
-      body: JSON.stringify({
-        model,
-        max_tokens: 8,
-        messages: [{ role: "user", content: "Reply with exactly: ok" }],
-      }),
-      redirect: "manual",
-      signal: AbortSignal.timeout(20_000),
-    });
+    const res = await postChatCompletions(useBase, resolvedKey, {
+      model,
+      max_tokens: 8,
+      messages: [{ role: "user", content: "Reply with exactly: ok" }],
+    }, 20_000);
     if (res.status >= 300 && res.status < 400) {
       return { ok: false, message: "Endpoint answered with a redirect — not allowed（端点返回了重定向，不允许）" };
     }
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      return { ok: false, message: `HTTP ${res.status} — ${body.slice(0, 160) || "no detail"}` };
+    if (res.status < 200 || res.status >= 300) {
+      return { ok: false, message: `HTTP ${res.status} — ${res.text.slice(0, 160) || "no detail"}` };
     }
-    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    const data = JSON.parse(res.text) as { choices?: { message?: { content?: string } }[] };
     const reply = data.choices?.[0]?.message?.content?.trim();
     return { ok: true, message: reply ? `${model}: ${reply.slice(0, 60)}` : model };
   } catch (err) {

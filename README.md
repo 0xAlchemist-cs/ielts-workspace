@@ -82,7 +82,7 @@ Have an existing workspace? Skip schema push and seeding. For schema changes fol
 
 Start development with `npm run dev`. For production, run `npm run build` and then `npm start`; open `http://127.0.0.1:3000`.
 
-The built-in Mock provider supports offline AI practice. For live grading, configure a public OpenAI-compatible endpoint in **Settings → AI Provider**, or set `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` in `.env.local` (see [`.env.local.example`](./.env.local.example)). To add the full dictionary, put the ECDICT files `ecdict.csv` and `lemma.en.txt` in `data/`, then run `npm run db:dict` against the intended workspace; the importer writes to SQLite.
+The built-in Mock provider supports offline AI practice. For live grading, configure a directly reachable public OpenAI-compatible endpoint in **Settings → AI Provider**, or set `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` in `.env.local` (see [`.env.local.example`](./.env.local.example)). Use the final endpoint: redirects and private addresses are not supported. To add the full dictionary, put the ECDICT files `ecdict.csv` and `lemma.en.txt` in `data/`, then run `npm run db:dict` against the intended workspace; the importer writes to SQLite.
 
 ### A day looks like this
 
@@ -207,7 +207,7 @@ npm run db:seed
 
 开发使用 `npm run dev`。运行生产版本时先执行 `npm run build`，再执行 `npm start`，打开 `http://127.0.0.1:3000`。
 
-内置 Mock 支持离线 AI 练习。启用真实评分可在**设置 → AI Provider** 填入公网可达的 OpenAI 兼容端点，或在 `.env.local` 设置 `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`（见 [`.env.local.example`](./.env.local.example)）。导入完整词典时，把 ECDICT 的 `ecdict.csv`、`lemma.en.txt` 放入 `data/`，再在目标工作区运行 `npm run db:dict`；导入器会写入 SQLite。
+内置 Mock 支持离线 AI 练习。启用真实评分可在**设置 → AI Provider** 填入可直连的公网 OpenAI 兼容端点，或在 `.env.local` 设置 `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`（见 [`.env.local.example`](./.env.local.example)）。请填写最终地址，不支持重定向或私网地址。导入完整词典时，把 ECDICT 的 `ecdict.csv`、`lemma.en.txt` 放入 `data/`，再在目标工作区运行 `npm run db:dict`；导入器会写入 SQLite。
 
 ### 一天是这样的
 

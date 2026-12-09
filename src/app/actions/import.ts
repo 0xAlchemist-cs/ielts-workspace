@@ -8,31 +8,7 @@ import { getCurrentUser } from "@/server/current-user";
 import { saveTextMaterial } from "@/server/services/content-selection";
 import { contentTokens, splitSentences, tokenizeWords } from "@/lib/text";
 import { wordRanksFor } from "@/server/services/dictionary";
-import { fetchPublicPage } from "@/lib/url-guard";
 import type { CEFR, ContentType } from "@/lib/types";
-
-function extractReadable(html: string): { title: string; text: string } {
-  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  let body = html
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
-    .replace(/<nav[\s\S]*?<\/nav>/gi, " ")
-    .replace(/<footer[\s\S]*?<\/footer>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n\s*\n\s*\n+/g, "\n\n")
-    .trim();
-  body = body.replace(/(?<=[.!?])\s{2,}/g, "\n\n");
-  const title = titleMatch?.[1]?.trim().slice(0, 120) ?? "";
-  return { title, text: body };
-}
 
 
 export async function assessDifficultyAction(text: string): Promise<{
@@ -72,27 +48,13 @@ export async function importContentAction(input: {
   topic?: string;
   cefr?: string;
   text?: string;
-  url?: string;
 }): Promise<{ ok: boolean; id?: number; contentType?: ContentType; duplicate?: boolean; error?: string }> {
   const cu = await getCurrentUser();
   if (!cu) return { ok: false, error: "未登录" };
 
-  let body = (input.text ?? "").trim();
+  const body = (input.text ?? "").trim();
   let title = (input.title ?? "").trim();
-  let sourceNote = "";
-
-  if (!body && input.url?.trim()) {
-    // SSRF-safe fetch: the strong guard (hostname + DNS resolution) validates
-    const res = await fetchPublicPage(input.url, {
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; IELTSWorkspace/1.0)" },
-    });
-    if (!res.ok) return { ok: false, error: `抓取失败：${res.error}` };
-    if (res.status !== 200) return { ok: false, error: `抓取失败：HTTP ${res.status}` };
-    const parsed = extractReadable(res.text);
-    body = parsed.text;
-    if (!title) title = parsed.title;
-    sourceNote = ` (source: ${new URL(res.url).hostname})`;
-  }
+  if (!body) return { ok: false, error: "没有可导入的英文正文，请粘贴正文或上传文件" };
 
   const words = tokenizeWords(body).length;
   if (words < 50) {
@@ -110,7 +72,7 @@ export async function importContentAction(input: {
   const material = db.transaction((tx) => {
     const result = saveTextMaterial(tx, {
       type: "reading",
-      title: (title + sourceNote).slice(0, 180),
+      title: title.slice(0, 180),
       topic: (input.topic ?? "imported").slice(0, 40),
       cefr,
       summaryEn: body.slice(0, 160),

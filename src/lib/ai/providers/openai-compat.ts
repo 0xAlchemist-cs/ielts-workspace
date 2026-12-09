@@ -16,6 +16,7 @@ import { resolvePrompt } from "@/lib/ai/registry";
 import { db } from "@/db";
 import { users, learningProfiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { requestPublicText } from "@/lib/url-guard";
 
 type TaskName = Parameters<typeof resolvePrompt>[0]["task"];
 
@@ -25,6 +26,16 @@ const TASK_TIMEOUT_MS: Partial<Record<TaskName, number>> = {
   writing: 180_000,
   speaking: 90_000,
 };
+
+export function postChatCompletions(baseUrl: string, apiKey: string, payload: unknown, timeoutMs: number) {
+  const url = new URL(baseUrl);
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/chat/completions`;
+  return requestPublicText(url, {
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify(payload),
+    timeoutMs,
+  });
+}
 
 export class OpenAICompatProvider implements AIProvider {
   readonly name = "openai-compat";
@@ -51,38 +62,27 @@ export class OpenAICompatProvider implements AIProvider {
     const resolved = resolvePrompt({ task, exam, cefr });
     const system = resolved.systemPrompt;
 
-    const url = `${this.baseUrl.replace(/\/+$/, "")}/chat/completions`;
     const maxAttempts = 2;
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        const res = await fetch(url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${this.apiKey}`,
-          },
-          body: JSON.stringify({
-            model: this.model,
-            temperature: 0.4,
-            response_format: { type: "json_object" },
-            messages: [
-              { role: "system", content: system },
-              { role: "user", content: JSON.stringify(payload) },
-            ],
-          }),
-          redirect: "manual",
-          signal: AbortSignal.timeout(TASK_TIMEOUT_MS[task] ?? 60_000),
-        });
-        if (!res.ok) {
-          const body = await res.text().catch(() => "");
-          const err = new Error(`AI provider ${res.status}: ${body.slice(0, 300)}`);
+        const res = await postChatCompletions(this.baseUrl, this.apiKey, {
+          model: this.model,
+          temperature: 0.4,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: JSON.stringify(payload) },
+          ],
+        }, TASK_TIMEOUT_MS[task] ?? 60_000);
+        if (res.status < 200 || res.status >= 300) {
+          const err = new Error(`AI provider ${res.status}: ${res.text.slice(0, 300)}`);
           (err as Error & { retryable?: boolean }).retryable =
             res.status === 429 || res.status >= 500;
           throw err;
         }
-        const data = (await res.json()) as {
+        const data = JSON.parse(res.text) as {
           choices?: { message?: { content?: string } }[];
         };
         const content = data.choices?.[0]?.message?.content;

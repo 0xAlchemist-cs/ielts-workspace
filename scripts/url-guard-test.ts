@@ -1,104 +1,112 @@
+import assert from "node:assert/strict";
+import dns from "node:dns";
+import { EventEmitter, once } from "node:events";
 import http from "node:http";
-import { checkPublicHttpUrl, fetchPublicPage, isPrivateAddress } from "../src/lib/url-guard";
+import https from "node:https";
+import { Socket } from "node:net";
+import { mock } from "node:test";
+import { isPrivateAddress, parsePublicHttpUrl, requestPublicText } from "../src/lib/url-guard";
 
-
-const cases: Array<[string, boolean]> = [
-  ["http://127.0.0.1:3000/v1", false],
-  ["http://localhost:9999/v1", false],
-  ["http://192.168.1.1/api", false],
-  ["http://10.0.0.5/v1", false],
-  ["http://172.16.0.1/v1", false],
-  ["http://169.254.169.254/latest", false],
-  ["http://[::1]:8080/v1", false],
-  ["http://[::ffff:7f00:1]:3000/v1", false],
-  ["http://[::ffff:127.0.0.1]:3000/v1", false],
-  ["http://[::ffff:a00:1]:3000/v1", false],
-  ["http://[::ffff:ac10:1]:3000/v1", false],
-  ["http://[0:0:0:0:0:0:0:1]:3000/v1", false],
-  ["http://100.64.0.1/v1", false],
-  ["http://240.0.0.1/v1", false],
-  ["notaurl", false],
-  ["ftp://example.com/v1", false],
-  ["https://open.bigmodel.cn/api/paas/v4", true],
-  ["https://api.openai.com/v1", true],
-  ["http://[2606:4700::6810:85e5]/v1", true],
+const rejectedAddresses = [
+  "127.0.0.1", "192.168.1.1", "10.0.0.1", "172.16.0.1", "169.254.1.1", "192.88.99.1",
+  "100.64.0.1", "240.0.0.1", "::ffff:7f00:1", "::ffff:127.0.0.1", "::ffff:a00:1",
+  "::ffff:ac10:1", "::ffff:c0a8:101", "0:0:0:0:0:0:0:1", "::", "::1", "fe80::1", "fc00::1",
+  "2001:db8::1", "2001:2::1", "3fff::1", "2002::1",
 ];
-
-const addressCases: Array<[string, boolean]> = [
-  ["::ffff:7f00:1", true],
-  ["::ffff:127.0.0.1", true],
-  ["::ffff:a00:1", true],
-  ["::ffff:ac10:1", true],
-  ["::ffff:c0a8:101", true],
-  ["0:0:0:0:0:0:0:1", true],
-  ["::", true],
-  ["::1", true],
-  ["fe80::1", true],
-  ["fc00::1", true],
-  ["2606:4700::6810:85e5", false],
-  ["2001:4860:4860::8888", false],
+const publicAddresses = [
+  "8.8.8.8", "::ffff:8.8.8.8", "0:0:0:0:0:ffff:8.8.8.8", "2606:4700::6815:22e5", "2001:4860::8888",
 ];
-
-let fails = 0;
-function report(name: string, pass: boolean, detail = "") {
-  if (!pass) fails++;
-  console.log(pass ? "PASS" : "FAIL", name, detail);
-}
-
-async function fetchPageTests(): Promise<void> {
-  const srv = http.createServer((req, res) => {
-    const port = (srv.address() as { port: number }).port;
-    if (req.url?.startsWith("/redirect")) {
-      res.writeHead(301, { location: `http://127.0.0.1:${port}/target` });
-      res.end();
-    } else if (req.url?.startsWith("/loop")) {
-      res.writeHead(301, { location: `http://127.0.0.1:${port}/loop` });
-      res.end();
-    } else {
-      res.writeHead(200, { "content-type": "text/html" });
-      res.end("<html><body>public article body</body></html>");
-    }
-  });
-  await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
-  const port = (srv.address() as { port: number }).port;
-  const firstUrl = `http://127.0.0.1:${port}/redirect`;
-  try {
-    const r1 = await fetchPublicPage(firstUrl);
-    report("fetchPublicPage: loopback blocked before any fetch", r1.ok === false);
-
-    const stubGuard = (raw: string) =>
-      raw === firstUrl ? Promise.resolve({ ok: true as const, url: raw }) : checkPublicHttpUrl(raw);
-    const r2 = await fetchPublicPage(firstUrl, { guard: stubGuard });
-    report("fetchPublicPage: redirect to internal address blocked at hop 2", r2.ok === false);
-
-    const allowAll = (raw: string) => Promise.resolve({ ok: true as const, url: raw });
-    const r3 = await fetchPublicPage(`http://127.0.0.1:${port}/loop`, { guard: allowAll });
-    report("fetchPublicPage: endless redirect chain capped", r3.ok === false);
-
-    const r4 = await fetchPublicPage(`http://127.0.0.1:${port}/page`, { guard: allowAll });
-    report(
-      "fetchPublicPage: guarded fetch returns body",
-      r4.ok === true && r4.status === 200 && r4.text.includes("public article body"),
-      JSON.stringify(r4.ok ? r4.status : r4.error),
-    );
-  } finally {
-    srv.close();
-  }
-}
+const invalidUrls = [
+  "http://127.0.0.1:3000/v1", "http://localhost.:9999/v1", "http://192.168.1.1/api",
+  "http://10.0.0.5/api", "http://172.16.0.5/api", "http://169.254.169.254/",
+  "http://100.64.0.1/v1", "http://240.0.0.1/v1", "http://[::1]:8080/v1",
+  "http://[::ffff:7f00:1]:3000/v1", "http://[::ffff:127.0.0.1]:3000/v1",
+  "http://[::ffff:a00:1]:3000/v1", "http://[::ffff:ac10:1]:3000/v1",
+  "http://[0:0:0:0:0:0:0:1]:3000/v1", "http://[::ffff:c0a8:101]:3000/v1",
+  "not a url", "ftp://example.invalid/v1", "https://user:pass@example.invalid/v1",
+];
+const publicUrls = ["https://open.bigmodel.cn/api/paas/v4", "https://api.openai.com/v1", "http://[2606:4700::6815:22e5]/v1"];
+const opts = { headers: {}, timeoutMs: 1000 };
 
 async function main() {
-  for (const [ip, expectPrivate] of addressCases) {
-    const got = isPrivateAddress(ip);
-    report(`address ${ip} ${expectPrivate ? "private" : "public"}`, got === expectPrivate);
-  }
-  for (const [raw, expectOk] of cases) {
-    const r = await checkPublicHttpUrl(raw);
-    report(raw + " -> " + (r.ok ? r.url : r.error.slice(0, 60)), r.ok === expectOk);
-  }
-  const dns = await checkPublicHttpUrl("https://www.baidu.com");
-  report("dns public " + (dns.ok ? dns.url : dns.error), dns.ok);
+  for (const ip of rejectedAddresses) assert.equal(isPrivateAddress(ip), true, ip);
+  for (const ip of publicAddresses) assert.equal(isPrivateAddress(ip), false, ip);
+  for (const url of invalidUrls) assert.equal(parsePublicHttpUrl(url).ok, false, url);
+  for (const url of publicUrls) assert.equal(parsePublicHttpUrl(url).ok, true, url);
+  console.log("PASS IPv4, IPv6, mapped addresses, protocol, and credentials");
 
-  await fetchPageTests();
-  process.exit(fails === 0 ? 0 : 1);
+  let connections = 0;
+  const server = http.createServer();
+  server.on("connection", () => connections++);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  let answers: dns.LookupAddress[] = [{ address: "127.0.0.1", family: 4 }];
+  const resolver = mock.method(dns, "lookup", (_host: string, options: dns.LookupOptions, callback: (
+    error: NodeJS.ErrnoException | null, addresses: dns.LookupAddress[],
+  ) => void) => {
+    assert.equal(options.all, true);
+    callback(null, answers);
+  });
+  try {
+    await assert.rejects(requestPublicText(`http://127.0.0.1:${address.port}`, opts), /not allowed/);
+    await assert.rejects(requestPublicText(`http://fixture.invalid:${address.port}`, opts), /not allowed/);
+    answers = [{ address: "8.8.8.8", family: 4 }, { address: "::1", family: 6 }];
+    await assert.rejects(requestPublicText(`http://fixture.invalid:${address.port}`, opts), /not allowed/);
+    assert.equal(connections, 0);
+    assert.equal(resolver.mock.callCount(), 2);
+    console.log("PASS native request reaches no local socket for literals, private DNS, or mixed IPv4/IPv6 answers");
+
+    answers = [{ address: "8.8.8.8", family: 4 }, { address: "2001:4860::8888", family: 6 }];
+    const socketTargets: dns.LookupAddress[][] = [];
+    const request = mock.method(https, "request", (url: URL, options: https.RequestOptions, respond: (res: http.IncomingMessage) => void) => {
+      assert.equal(url.hostname, "fixture.invalid");
+      assert.equal(options.agent, false);
+      assert.equal(options.rejectUnauthorized, true);
+      const { lookup, signal } = options;
+      assert.ok(lookup && signal);
+      const req = new EventEmitter();
+      return Object.assign(req, { end() {
+        signal.addEventListener("abort", () => req.emit("error", signal.reason), { once: true });
+        lookup(url.hostname, { all: true }, (err, addresses) => {
+          if (err) return req.emit("error", err);
+          assert.ok(Array.isArray(addresses));
+          socketTargets.push(addresses);
+          if (url.pathname === "/slow") return;
+          const res = new http.IncomingMessage(new Socket());
+          res.statusCode = url.pathname === "/redirect" ? 302 : 200;
+          if (res.statusCode === 302) res.headers.location = "https://elsewhere.invalid/page";
+          respond(res);
+          res.push(url.pathname === "/large" ? Buffer.alloc(5 * 1024 * 1024 + 1) : Buffer.from("synthetic public response"));
+          res.push(null);
+        });
+      } });
+    });
+    assert.deepEqual(await requestPublicText("https://fixture.invalid/page", opts), { status: 200, text: "synthetic public response" });
+    assert.deepEqual(socketTargets, [answers]);
+    assert.equal(resolver.mock.callCount(), 3);
+    answers = [{ address: "::ffff:127.0.0.1", family: 6 }];
+    await assert.rejects(requestPublicText("https://fixture.invalid/page", opts), /not allowed/);
+    assert.equal(socketTargets.length, 1);
+    assert.equal(resolver.mock.callCount(), 4);
+    console.log("PASS the connection uses exactly one verified DNS result; a changed result must pass the same policy on the next request");
+
+    answers = [{ address: "8.8.8.8", family: 4 }];
+    assert.deepEqual(await requestPublicText("https://fixture.invalid/redirect", opts), { status: 302, text: "" });
+    assert.equal(request.mock.callCount(), 3);
+    await assert.rejects(requestPublicText("https://fixture.invalid/large", opts), /exceeds 5 MiB/);
+    const timeoutHold = setInterval(() => {}, 1000);
+    try {
+      await assert.rejects(requestPublicText("https://fixture.invalid/slow", { ...opts, timeoutMs: 20 }), { name: "TimeoutError" });
+    } finally {
+      clearInterval(timeoutHold);
+    }
+    console.log("PASS redirects have zero follow-up requests; oversized and timed-out responses fail");
+  } finally {
+    mock.restoreAll();
+    server.close();
+  }
 }
+
 void main();

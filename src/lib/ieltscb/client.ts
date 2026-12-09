@@ -1,9 +1,4 @@
-/* ── IELTSCB HTTP client — fetches /Report/show and validates the envelope.
- *    Behavior verified live 2026-09-19: the endpoint answers WITHOUT any
- *    session cookie (the tid acts as the capability token), so no credential
- *    handling exists here by design. If the site ever starts requiring a
- *    session we surface AUTH_REQUIRED — never attempt to bypass. */
-
+import { requestPublicText } from "@/lib/url-guard";
 import { ieltscbApiUrl, type IeltscbReportParams } from "./url";
 import type { IeltscbEnvelope, IeltscbReportData } from "./types";
 
@@ -16,16 +11,15 @@ const TIMEOUT_MS = 20_000;
 
 export async function fetchIeltscbReport(params: IeltscbReportParams): Promise<IeltscbFetchResult> {
   const url = ieltscbApiUrl(params);
-  let res: Response;
+  let res;
   try {
-    res = await fetch(url, {
+    res = await requestPublicText(url, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
         Accept: "application/json, text/plain, */*",
         Referer: "https://www.ieltscb.com/Report/indexread",
       },
-      redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      timeoutMs: TIMEOUT_MS,
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -42,10 +36,9 @@ export async function fetchIeltscbReport(params: IeltscbReportParams): Promise<I
     return { ok: false, code: "HTTP_ERROR", message: `ieltscb returned HTTP ${res.status}.`, httpStatus: res.status };
   }
 
-  const bodyText = await res.text();
   let envelope: IeltscbEnvelope;
   try {
-    envelope = JSON.parse(bodyText) as IeltscbEnvelope;
+    envelope = JSON.parse(res.text) as IeltscbEnvelope;
   } catch {
     return { ok: false, code: "PARSE_ERROR", message: "ieltscb returned a non-JSON body.", httpStatus: res.status };
   }

@@ -98,8 +98,9 @@ async function main() {
     await db.delete(sentencesT).where(eq(sentencesT.contentId, importRes.id));
     await db.delete(contents).where(eq(contents.id, importRes.id));
   }
-  const ssrf = await importContentAction({ url: "http://127.0.0.1/x" });
-  check("⑤ SSRF guard rejects loopback", !ssrf.ok && /拒绝|not allowed/.test(ssrf.error ?? ""));
+  const linkOnly = { text: "", url: "https://fixture.invalid/article" };
+  const urlImport = await importContentAction(linkOnly);
+  check("⑤ link-only import requires pasted text or an uploaded file", !urlImport.ok && /粘贴正文或上传文件/.test(urlImport.error ?? ""));
   const short = await importContentAction({ text: "too short" });
   check("⑤ rejects <50 words", !short.ok);
 
